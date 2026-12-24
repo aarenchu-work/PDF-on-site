@@ -98,6 +98,11 @@ interface CadCoreWasmExports {
     target: Vec2,
     extraTolerancePt: number
   ) => string | undefined;
+  wasm_erase_polyline_path: (
+    points: Vec2[],
+    target: Vec2,
+    radiusPt: number
+  ) => Vec2[][];
   wasm_simplify_polyline_rdp: (points: Vec2[], epsilon: number) => Vec2[];
   wasm_generate_revision_cloud: (a: Vec2, b: Vec2, arcRadiusPt: number) => Vec2[];
   wasm_compute_one_point_alignment: (src: Vec2, dst: Vec2) => SimilarityTransform2D;
@@ -364,6 +369,15 @@ export function findHitStroke(
 export function simplifyPolylineRdp(points: Vec2[], epsilon: number): Vec2[] {
   if (wasmExports) return wasmExports.wasm_simplify_polyline_rdp(points, epsilon);
   return points;
+}
+
+export function erasePolylinePath(
+  points: Vec2[],
+  target: Vec2,
+  radiusPt: number
+): Vec2[][] {
+  if (wasmExports) return wasmExports.wasm_erase_polyline_path(points, target, radiusPt);
+  return [points];
 }
 
 export function solvePresetMmPerPt(denominator: number): number {

@@ -5,6 +5,7 @@ import {
   summarizeAnnotationTimes,
 } from '../../utils/timeUtils';
 import { applyHistoryRedo, applyHistoryUndo } from '../../state/history';
+import { parsePageRangeInput } from '../../utils/pageRanges';
 import type { AnnotationRecord, TimeHighlightFilter } from '../../types/models';
 
 function makeAnn(overrides: Partial<AnnotationRecord>): AnnotationRecord {
@@ -104,5 +105,11 @@ describe('command history undo/redo', () => {
 
     state = applyHistoryUndo(state, { type: 'add', annotation: a1 });
     expect(state).toHaveLength(0);
+  });
+
+  it('parses page range strings cleanly', () => {
+    expect(parsePageRangeInput('1-4', 6)).toEqual([1, 2, 3, 4]);
+    expect(parsePageRangeInput('1, 3, 5-8', 6)).toEqual([1, 3, 5, 6]);
+    expect(parsePageRangeInput('all', 3)).toEqual([1, 2, 3]);
   });
 });

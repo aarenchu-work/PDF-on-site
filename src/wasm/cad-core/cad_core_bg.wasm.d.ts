@@ -5,6 +5,7 @@ export const cad_core_version: () => [number, number];
 export const wasm_compute_fit_viewport: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const wasm_compute_one_point_alignment: (a: any, b: any) => [number, number, number];
 export const wasm_compute_two_point_alignment: (a: any, b: any, c: any, d: any, e: number) => [number, number, number];
+export const wasm_erase_polyline_path: (a: any, b: any, c: number) => [number, number, number];
 export const wasm_find_hit_stroke: (a: any, b: any, c: number) => [number, number, number, number];
 export const wasm_generate_revision_cloud: (a: any, b: any, c: number) => [number, number, number];
 export const wasm_measure_distance_mm: (a: any, b: any, c: number) => [number, number, number];

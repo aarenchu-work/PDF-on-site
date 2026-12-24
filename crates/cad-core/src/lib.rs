@@ -15,7 +15,7 @@ use calibration::{
     mm_per_pt_from_preset_ratio, solve_multi_point, solve_two_point, CalibrationSegmentInput,
 };
 use geometry::{compute_fit_viewport, distance, snap_ortho_45, Vec2, ViewportState};
-use hittest::{find_hit_stroke, simplify_polyline_rdp, StrokeHitCandidate};
+use hittest::{erase_polyline_path, find_hit_stroke, simplify_polyline_rdp, StrokeHitCandidate};
 use ruler::{
     project_onto_ruler_edge, ruler_contains_point, snap_ruler_angle, snap_to_ruler_edge, RulerSpec,
 };
@@ -227,6 +227,20 @@ pub fn wasm_transform_points(points_val: JsValue, tf_val: JsValue) -> Result<JsV
     let tf: SimilarityTransform2D =
         serde_wasm_bindgen::from_value(tf_val).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_wasm_bindgen::to_value(&transform_points(&points, &tf))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn wasm_erase_polyline_path(
+    points_val: JsValue,
+    target_val: JsValue,
+    radius_pt: f64,
+) -> Result<JsValue, JsValue> {
+    let points: Vec<Vec2> =
+        serde_wasm_bindgen::from_value(points_val).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let target: Vec2 =
+        serde_wasm_bindgen::from_value(target_val).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_wasm_bindgen::to_value(&erase_polyline_path(&points, target, radius_pt))
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 

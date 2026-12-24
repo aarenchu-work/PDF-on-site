@@ -11,6 +11,7 @@ import type {
   AnnotationRecord,
   CalibrationResult,
   CountGroupRecord,
+  EraserMode,
   LayerRecord,
   LengthUnit,
   TimeHighlightFilter,
@@ -21,6 +22,7 @@ import type {
 import { Check, X } from 'lucide-react';
 import { buildOcgConfigWithOverrides } from '../services/pdfService';
 import {
+  erasePolylinePath,
   findHitStroke,
   formatLengthFromMm,
   generateRevisionCloudPoints,
@@ -58,6 +60,7 @@ interface PdfCanvasViewportProps {
   fingerDrawMode: boolean;
   orthoSnapEnabled: boolean;
   activeTool: ActiveTool;
+  eraserMode: EraserMode;
   strokeColor: string;
   strokeWidthPt: number;
   layers: LayerRecord[];
@@ -87,6 +90,7 @@ interface PdfCanvasViewportProps {
   }) => void;
   onMoveAnnotation: (annotationId: string, deltaPdf: Vec2) => void;
   onEraseHit: (annotationId: string) => void;
+  onErasePathSplit: (removedId: string, survivingPolylines: Vec2[][]) => void;
   onSelectAnnotation: (annotationId: string | null) => void;
   onBlockedAction: (reason: 'locked' | 'hidden') => void;
   onCalibrationPointTap: (pdfPt: Vec2) => void;
@@ -116,6 +120,7 @@ export function PdfCanvasViewport({
   fingerDrawMode,
   orthoSnapEnabled,
   activeTool,
+  eraserMode,
   strokeColor,
   strokeWidthPt,
   layers,
@@ -136,6 +141,7 @@ export function PdfCanvasViewport({
   onCreateAnnotation,
   onMoveAnnotation,
   onEraseHit,
+  onErasePathSplit,
   onSelectAnnotation,
   onBlockedAction,
   onCalibrationPointTap,
@@ -186,6 +192,10 @@ export function PdfCanvasViewport({
   const dragMoveSelectedRef = useRef<{ id: string; lastPdf: Vec2 } | null>(null);
   const rulerEdgeLockRef = useRef<number | null>(null);
   const erasedInDragRef = useRef<Set<string>>(new Set());
+  const activePickPressRef = useRef<{
+    pointerId: number;
+    mode: 'calib' | 'align';
+  } | null>(null);
 
   const countGroupsMap = useMemo(
     () => new Map(countGroups.map((g) => [g.id, g])),
@@ -615,18 +625,56 @@ export function PdfCanvasViewport({
 
   const tryEraseAt = useCallback(
     (pdfPt: Vec2) => {
+      const radiusPt = 10 / Math.max(vpRef.current.zoom, 0.25);
+
+      if (eraserMode === 'path') {
+        const editableLayerIds = new Set(
+          layers
+            .filter(
+              (l) =>
+                (l.scope === 'document' || l.scope === pageNumber) &&
+                l.visible &&
+                !l.locked
+            )
+            .map((l) => l.id)
+        );
+
+        const editablePaths = annotations.filter(
+          (a) =>
+            editableLayerIds.has(a.layerId) &&
+            (a.kind === 'stroke' || a.kind === 'highlight') &&
+            evaluateAnnotationTimeVisual(a, timeFilter) !== 'hidden'
+        );
+
+        for (const ann of editablePaths) {
+          const hit = findHitStroke(
+            [
+              {
+                id: ann.id,
+                points: ann.points,
+                halfStrokePt:
+                  (ann.kind === 'highlight' ? ann.strokeWidthPt * 3 : ann.strokeWidthPt) * 0.5,
+              },
+            ],
+            pdfPt,
+            radiusPt
+          );
+          if (hit) {
+            const parts = erasePolylinePath(ann.points, pdfPt, radiusPt);
+            onErasePathSplit(ann.id, parts);
+          }
+        }
+        return;
+      }
+
       const candidates = buildHitCandidates();
-      const hitId = findHitStroke(
-        candidates,
-        pdfPt,
-        10 / Math.max(vpRef.current.zoom, 0.25)
-      );
+      const hitId = findHitStroke(candidates, pdfPt, radiusPt);
       if (hitId && !erasedInDragRef.current.has(hitId)) {
         erasedInDragRef.current.add(hitId);
         onEraseHit(hitId);
       }
     },
-    [buildHitCandidates, onEraseHit]
+    [annotations, buildHitCandidates, eraserMode, layers, onEraseHit, onErasePathSplit, pageNumber, timeFilter]
   );
 
   const checkEditableLayer = useCallback((): boolean => {
@@ -653,12 +701,17 @@ export function PdfCanvasViewport({
         if (orthoSnapEnabled && calibrationPick.pendingStart) {
           pdfPt = snapOrtho45(calibrationPick.pendingStart, pdfPt);
         }
-        onCalibrationPointTap(pdfPt);
+        // Press down shows Loupe detail; release confirms point
+        activePickPressRef.current = { pointerId, mode: 'calib' };
+        setHoverInfo({ pdf: pdfPt, screen: screenPt });
+        setLoupeActive(true);
         return;
       }
 
       if (alignPick) {
-        onAlignPointTap(pdfPt);
+        activePickPressRef.current = { pointerId, mode: 'align' };
+        setHoverInfo({ pdf: pdfPt, screen: screenPt });
+        setLoupeActive(true);
         return;
       }
 
@@ -1114,6 +1167,15 @@ export function PdfCanvasViewport({
         }
       }
 
+      if (activePickPressRef.current?.pointerId === e.pointerId) {
+        const nextScreen = {
+          x: pdfPt.x * vp.zoom + vp.offset_x,
+          y: pdfPt.y * vp.zoom + vp.offset_y,
+        };
+        setHoverInfo({ pdf: pdfPt, screen: nextScreen });
+        return;
+      }
+
       if (activeDrawPointerIdRef.current === e.pointerId) {
         extendToolAction(e, pt);
         return;
@@ -1239,6 +1301,26 @@ export function PdfCanvasViewport({
   const handlePointerUpOrCancel = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const pt = getLocalPoint(e.clientX, e.clientY);
+
+      if (activePickPressRef.current?.pointerId === e.pointerId) {
+        const mode = activePickPressRef.current.mode;
+        activePickPressRef.current = null;
+        setLoupeActive(false);
+
+        if (e.type !== 'pointercancel') {
+          const vp = vpRef.current;
+          let finalPdf = screenToPdf(vp, pt);
+          if (mode === 'calib' && calibrationPick && orthoSnapEnabled && calibrationPick.pendingStart) {
+            finalPdf = snapOrtho45(calibrationPick.pendingStart, finalPdf);
+          }
+          if (mode === 'calib') {
+            onCalibrationPointTap(finalPdf);
+          } else {
+            onAlignPointTap(finalPdf);
+          }
+        }
+      }
+
       if (activeDrawPointerIdRef.current === e.pointerId) {
         finishToolAction(pt);
       }
@@ -1254,7 +1336,14 @@ export function PdfCanvasViewport({
         touchModeRef.current = 'ruler_single';
       }
     },
-    [finishToolAction, getLocalPoint]
+    [
+      calibrationPick,
+      finishToolAction,
+      getLocalPoint,
+      onAlignPointTap,
+      onCalibrationPointTap,
+      orthoSnapEnabled,
+    ]
   );
 
   const handleWheel = useCallback(
@@ -1298,10 +1387,7 @@ export function PdfCanvasViewport({
 
   const showLoupe = Boolean(
     hoverInfo &&
-      ((calibrationPick !== null && calibrationPick.pendingEndForInput === null) ||
-        alignPick !== null ||
-        loupeActive ||
-        (activeTool === 'measure' && pendingMeasureStart !== null))
+      (loupeActive || (activeTool === 'measure' && pendingMeasureStart !== null))
   );
 
   const dynamicInputSeg = calibrationPick?.pendingEndForInput
@@ -1577,37 +1663,36 @@ export function PdfCanvasViewport({
         </div>
       )}
 
-      {/* Apple Pencil Pro Hover Crosshair */}
+      {/* Compact Pencil Hover Cursor (no full-screen giant crosshair) */}
       {hoverInfo && !liveLengthBadge && !showLoupe && (
         <>
           <div
-            className="pointer-events-none absolute left-0 top-0 h-px w-full bg-[#2665fd]/35"
-            style={{ transform: `translateY(${hoverInfo.screen.y}px)` }}
-          />
-          <div
-            className="pointer-events-none absolute left-0 top-0 h-full w-px bg-[#2665fd]/35"
-            style={{ transform: `translateX(${hoverInfo.screen.x}px)` }}
-          />
-          <div
-            className="pointer-events-none absolute left-0 top-0 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-[8px] border"
+            className="pointer-events-none absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 rounded-[8px] border"
             style={{
-              borderColor: activeSnapEdge !== 0 ? '#2665fd' : '#dae2fd',
+              width: activeTool === 'eraser' ? '20px' : '12px',
+              height: activeTool === 'eraser' ? '20px' : '12px',
+              borderColor:
+                activeTool === 'eraser'
+                  ? '#ffb4ab'
+                  : activeSnapEdge !== 0
+                    ? '#2665fd'
+                    : '#dae2fd',
               transform: `translate(${hoverInfo.screen.x}px, ${hoverInfo.screen.y}px)`,
             }}
           />
-          <div
-            className="pointer-events-none absolute left-0 top-0 rounded-[8px] border border-[#475569] bg-[#111c36] px-2 py-0.5 text-[11px] font-medium text-[#dae2fd]"
-            style={{
-              transform: `translate(${hoverInfo.screen.x + 14}px, ${Math.max(
-                hoverInfo.screen.y - 26,
-                8
-              )}px)`,
-            }}
-          >
-            {activeSnapEdge !== 0
-              ? t('editor.rulerSnapHint')
-              : `${hoverInfo.pdf.x.toFixed(1)}, ${hoverInfo.pdf.y.toFixed(1)} pt`}
-          </div>
+          {activeSnapEdge !== 0 && (
+            <div
+              className="pointer-events-none absolute left-0 top-0 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-2 py-0.5 text-[11px] font-medium text-[#dae2fd]"
+              style={{
+                transform: `translate(${hoverInfo.screen.x + 14}px, ${Math.max(
+                  hoverInfo.screen.y - 26,
+                  8
+                )}px)`,
+              }}
+            >
+              {t('editor.rulerSnapHint')}
+            </div>
+          )}
         </>
       )}
     </div>

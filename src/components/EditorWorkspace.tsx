@@ -38,6 +38,7 @@ import type {
   CalibrationSegment,
   CountGroupRecord,
   CountMarkerShape,
+  EraserMode,
   Language,
   LayerRecord,
   LengthUnit,
@@ -53,7 +54,7 @@ import type {
   VirtualRulerState,
 } from '../types/models';
 import {
-  applyCalibrationToAllPages,
+  applyCalibrationToPages,
   checkoutVersionNode,
   copyLayersBetweenPagesOrProjects,
   createVersionCheckpoint,
@@ -71,6 +72,7 @@ import {
   listProjectVersionNodes,
   replaceProjectPdfBinary,
   saveAnnotation,
+  saveAnnotationsBulk,
   saveCountGroup,
   saveLayer,
   saveLayersBulk,
@@ -146,6 +148,7 @@ export function EditorWorkspace({
   const [orthoSnapEnabled, setOrthoSnapEnabled] = useState<boolean>(false);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('pen');
+  const [eraserMode, setEraserMode] = useState<EraserMode>('object');
   const [strokeColor, setStrokeColor] = useState<string>('#2665fd');
   const [strokeWidthPt, setStrokeWidthPt] = useState<number>(3);
 
@@ -483,16 +486,17 @@ export function EditorWorkspace({
   );
 
   const handleApplyCalibration = useCallback(
-    async (result: CalibrationResult, applyToAllPages: boolean) => {
-      if (applyToAllPages) {
-        await applyCalibrationToAllPages(project.id, project.pageCount, result);
+    async (result: CalibrationResult, targetPages: number[]) => {
+      if (targetPages.length > 0) {
+        await applyCalibrationToPages(project.id, targetPages, result);
       }
-      const nextCfg: PageConfigRecord = { ...pageConfig, calibration: result };
-      setPageConfig(nextCfg);
-      await savePageConfig(nextCfg);
+      if (targetPages.includes(currentPage)) {
+        const nextCfg: PageConfigRecord = { ...pageConfig, calibration: result };
+        setPageConfig(nextCfg);
+      }
       setCalibPick(null);
     },
-    [pageConfig, project.id, project.pageCount]
+    [currentPage, pageConfig, project.id]
   );
 
   const handleCalibrationDynamicSubmit = useCallback(
@@ -549,9 +553,10 @@ export function EditorWorkspace({
         updatedAt: new Date().toISOString(),
       };
 
+      const allPages = Array.from({ length: project.pageCount }, (_, i) => i + 1);
+      await applyCalibrationToPages(project.id, allPages, result);
       const nextCfg: PageConfigRecord = { ...pageConfig, calibration: result };
       setPageConfig(nextCfg);
-      await savePageConfig(nextCfg);
 
       if (solved.quality === 'warning') {
         setCalibPick({
@@ -577,17 +582,8 @@ export function EditorWorkspace({
             : t('editor.calibAppliedToastSimple', {
                 ratio: result.equivalentRatio.toFixed(1),
               }),
-        actionLabel:
-          project.pageCount > 1
-            ? t('editor.applyAllAction', { count: project.pageCount })
-            : t('editor.viewDetailsAction'),
-        onAction: () => {
-          if (project.pageCount > 1) {
-            void applyCalibrationToAllPages(project.id, project.pageCount, result);
-          } else {
-            setCalibModalOpen(true);
-          }
-        },
+        actionLabel: t('editor.viewDetailsAction'),
+        onAction: () => setCalibModalOpen(true),
       });
     },
     [calibPick, pageConfig, project.id, project.pageCount, t]
@@ -841,6 +837,34 @@ export function EditorWorkspace({
     [annotations, selectedAnnotationId]
   );
 
+  const handleErasePathSplit = useCallback(
+    (removedId: string, survivingPolylines: Vec2[][]) => {
+      const target = annotations.find((a) => a.id === removedId);
+      if (!target) return;
+
+      const added: AnnotationRecord[] = survivingPolylines
+        .filter((pts) => pts.length >= 2)
+        .map((pts) => ({
+          ...target,
+          id: crypto.randomUUID(),
+          points: pts,
+        }));
+
+      setAnnotations((prev) => [...prev.filter((a) => a.id !== removedId), ...added]);
+      setAllProjectAnnotations((prev) => [
+        ...prev.filter((a) => a.id !== removedId),
+        ...added,
+      ]);
+      setUndoStack((prev) => [...prev, { type: 'replace', removed: target, added }]);
+      setRedoStack([]);
+      if (selectedAnnotationId === removedId) setSelectedAnnotationId(null);
+
+      void deleteAnnotation(removedId);
+      if (added.length > 0) void saveAnnotationsBulk(added);
+    },
+    [annotations, selectedAnnotationId]
+  );
+
   const handleUpdateAnnotationPeriod = useCallback(
     (annotationId: string, period: TimePeriod) => {
       const before = annotations.find((a) => a.id === annotationId);
@@ -902,7 +926,11 @@ export function EditorWorkspace({
 
     if (cmd.type === 'add') void deleteAnnotation(cmd.annotation.id);
     else if (cmd.type === 'delete') void saveAnnotation(cmd.annotation);
-    else void saveAnnotation(cmd.before);
+    else if (cmd.type === 'update') void saveAnnotation(cmd.before);
+    else {
+      for (const a of cmd.added) void deleteAnnotation(a.id);
+      void saveAnnotation(cmd.removed);
+    }
   }, [undoStack]);
 
   const handleRedo = useCallback(() => {
@@ -914,7 +942,11 @@ export function EditorWorkspace({
 
     if (cmd.type === 'add') void saveAnnotation(cmd.annotation);
     else if (cmd.type === 'delete') void deleteAnnotation(cmd.annotation.id);
-    else void saveAnnotation(cmd.after);
+    else if (cmd.type === 'update') void saveAnnotation(cmd.after);
+    else {
+      void deleteAnnotation(cmd.removed.id);
+      if (cmd.added.length > 0) void saveAnnotationsBulk(cmd.added);
+    }
   }, [redoStack]);
 
   const handleToggleRuler = useCallback(() => {
@@ -1412,6 +1444,7 @@ export function EditorWorkspace({
               fingerDrawMode={fingerDrawMode}
               orthoSnapEnabled={orthoSnapEnabled}
               activeTool={activeTool}
+              eraserMode={eraserMode}
               strokeColor={strokeColor}
               strokeWidthPt={strokeWidthPt}
               layers={customLayers}
@@ -1432,6 +1465,7 @@ export function EditorWorkspace({
               onCreateAnnotation={handleCreateAnnotation}
               onMoveAnnotation={handleMoveAnnotation}
               onEraseHit={handleEraseHit}
+              onErasePathSplit={handleErasePathSplit}
               onSelectAnnotation={(annId) => {
                 setSelectedAnnotationId(annId);
                 if (annId) {
@@ -1465,6 +1499,34 @@ export function EditorWorkspace({
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-[#93a3c8]">
               Loading PDF...
+            </div>
+          )}
+
+          {/* Eraser Mode Sub-bar (Whole Object vs Path Eraser) */}
+          {activeTool === 'eraser' && !calibPick && !alignPick && (
+            <div className="absolute left-3 top-3 z-30 flex items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36]/95 p-1">
+              <button
+                type="button"
+                onClick={() => setEraserMode('object')}
+                className={`h-7 rounded-[8px] px-2.5 text-xs font-medium ${
+                  eraserMode === 'object'
+                    ? 'bg-[#2665fd] text-white'
+                    : 'text-[#dae2fd] hover:bg-[#172442]'
+                }`}
+              >
+                {t('editor.eraserObject')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEraserMode('path')}
+                className={`h-7 rounded-[8px] px-2.5 text-xs font-medium ${
+                  eraserMode === 'path'
+                    ? 'bg-[#2665fd] text-white'
+                    : 'text-[#dae2fd] hover:bg-[#172442]'
+                }`}
+              >
+                {t('editor.eraserPath')}
+              </button>
             </div>
           )}
 
@@ -1604,7 +1666,7 @@ export function EditorWorkspace({
         onStartPicking={handleStartCalibrationPicking}
         onUpdateSegmentMeta={handleUpdateCalibrationSegmentMeta}
         onResetPicking={() => setCalibPick(null)}
-        onApplyCalibration={(res, applyAll) => void handleApplyCalibration(res, applyAll)}
+        onApplyCalibration={(res, pages) => void handleApplyCalibration(res, pages)}
         onClose={() => setCalibModalOpen(false)}
       />
 

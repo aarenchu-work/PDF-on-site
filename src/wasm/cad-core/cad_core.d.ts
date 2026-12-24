@@ -9,6 +9,8 @@ export function wasm_compute_one_point_alignment(src_val: any, dst_val: any): an
 
 export function wasm_compute_two_point_alignment(src_a_val: any, src_b_val: any, dst_a_val: any, dst_b_val: any, allow_rotation: boolean): any;
 
+export function wasm_erase_polyline_path(points_val: any, target_val: any, radius_pt: number): any;
+
 export function wasm_find_hit_stroke(candidates_val: any, target_val: any, extra_tolerance_pt: number): string | undefined;
 
 export function wasm_generate_revision_cloud(a_val: any, b_val: any, arc_radius_pt: number): any;
@@ -49,6 +51,7 @@ export interface InitOutput {
     readonly wasm_compute_fit_viewport: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasm_compute_one_point_alignment: (a: any, b: any) => [number, number, number];
     readonly wasm_compute_two_point_alignment: (a: any, b: any, c: any, d: any, e: number) => [number, number, number];
+    readonly wasm_erase_polyline_path: (a: any, b: any, c: number) => [number, number, number];
     readonly wasm_find_hit_stroke: (a: any, b: any, c: number) => [number, number, number, number];
     readonly wasm_generate_revision_cloud: (a: any, b: any, c: number) => [number, number, number];
     readonly wasm_measure_distance_mm: (a: any, b: any, c: number) => [number, number, number];

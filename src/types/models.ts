@@ -129,6 +129,8 @@ export type ActiveTool =
   | 'ellipse'
   | 'cloud';
 
+export type EraserMode = 'object' | 'path';
+
 export interface AnnotationTimestampMeta {
   createdAt: string;
   dateKey: string; // YYYY-MM-DD (local date)

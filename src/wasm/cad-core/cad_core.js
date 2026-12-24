@@ -62,6 +62,20 @@ export function wasm_compute_two_point_alignment(src_a_val, src_b_val, dst_a_val
 }
 
 /**
+ * @param {any} points_val
+ * @param {any} target_val
+ * @param {number} radius_pt
+ * @returns {any}
+ */
+export function wasm_erase_polyline_path(points_val, target_val, radius_pt) {
+    const ret = wasm.wasm_erase_polyline_path(points_val, target_val, radius_pt);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {any} candidates_val
  * @param {any} target_val
  * @param {number} extra_tolerance_pt

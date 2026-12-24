@@ -12,6 +12,7 @@ import {
   wasm_project_onto_ruler_edge,
   wasm_snap_ruler_angle,
   wasm_find_hit_stroke,
+  wasm_erase_polyline_path,
   wasm_simplify_polyline_rdp,
   wasm_generate_revision_cloud,
   wasm_compute_two_point_alignment,
@@ -127,6 +128,18 @@ describe('cad-core compiled WASM integration', () => {
       0.5
     );
     expect(simplified).toHaveLength(3);
+
+    const split = wasm_erase_polyline_path(
+      [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+      ],
+      { x: 50, y: 0 },
+      10
+    );
+    expect(split).toHaveLength(2);
+    expect(split[0][1].x).toBeCloseTo(40, 5);
+    expect(split[1][0].x).toBeCloseTo(60, 5);
   });
 
   it('generates revision clouds, solves 2-point sheet alignment, and validates version DAG', () => {

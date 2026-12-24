@@ -102,6 +102,107 @@ pub fn simplify_polyline_rdp(points: &[Vec2], epsilon: f64) -> Vec<Vec2> {
     }
 }
 
+/// Erases the portion of a polyline inside a circle `(target, radius_pt)` by splitting segments
+/// at exact circle-segment intersection points. Returns 0, 1, or more surviving polylines.
+pub fn erase_polyline_path(points: &[Vec2], target: Vec2, radius_pt: f64) -> Vec<Vec<Vec2>> {
+    if points.is_empty() || radius_pt <= 0.0 {
+        return if points.len() >= 2 { vec![points.to_vec()] } else { vec![] };
+    }
+    if points.len() == 1 {
+        let d = ((points[0].x - target.x).powi(2) + (points[0].y - target.y).powi(2)).sqrt();
+        return if d > radius_pt { vec![points.to_vec()] } else { vec![] };
+    }
+
+    let r_sq = radius_pt * radius_pt;
+    let mut result: Vec<Vec<Vec2>> = Vec::new();
+    let mut current: Vec<Vec2> = Vec::new();
+
+    let push_point = |buf: &mut Vec<Vec2>, pt: Vec2| {
+        if let Some(last) = buf.last() {
+            if (last.x - pt.x).abs() < 1e-6 && (last.y - pt.y).abs() < 1e-6 {
+                return;
+            }
+        }
+        buf.push(pt);
+    };
+
+    let flush_current = |res: &mut Vec<Vec<Vec2>>, cur: &mut Vec<Vec2>| {
+        if cur.len() >= 2 {
+            res.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+    };
+
+    for pair in points.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let fx = a.x - target.x;
+        let fy = a.y - target.y;
+
+        let a_coef = dx * dx + dy * dy;
+        if a_coef < 1e-12 {
+            if fx * fx + fy * fy > r_sq {
+                push_point(&mut current, a);
+            } else {
+                flush_current(&mut result, &mut current);
+            }
+            continue;
+        }
+
+        let b_coef = 2.0 * (fx * dx + fy * dy);
+        let c_coef = fx * fx + fy * fy - r_sq;
+        let disc = b_coef * b_coef - 4.0 * a_coef * c_coef;
+
+        if disc <= 0.0 {
+            push_point(&mut current, a);
+            push_point(&mut current, b);
+            continue;
+        }
+
+        let sqrt_disc = disc.sqrt();
+        let t1 = (-b_coef - sqrt_disc) / (2.0 * a_coef);
+        let t2 = (-b_coef + sqrt_disc) / (2.0 * a_coef);
+        let u0 = t1.max(0.0);
+        let u1 = t2.min(1.0);
+
+        if u0 >= u1 {
+            // Segment lies completely outside circle on [0, 1]
+            push_point(&mut current, a);
+            push_point(&mut current, b);
+            continue;
+        }
+
+        // Left surviving part [0, u0]
+        if u0 > 1e-6 {
+            let enter = Vec2 {
+                x: a.x + u0 * dx,
+                y: a.y + u0 * dy,
+            };
+            push_point(&mut current, a);
+            push_point(&mut current, enter);
+        }
+
+        // Break at erased interval [u0, u1]
+        flush_current(&mut result, &mut current);
+
+        // Right surviving part [u1, 1]
+        if u1 < 1.0 - 1e-6 {
+            let exit = Vec2 {
+                x: a.x + u1 * dx,
+                y: a.y + u1 * dy,
+            };
+            push_point(&mut current, exit);
+            push_point(&mut current, b);
+        }
+    }
+
+    flush_current(&mut result, &mut current);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +236,16 @@ mod tests {
         let simplified = simplify_polyline_rdp(&pts, 0.5);
         assert_eq!(simplified.len(), 3);
         assert!((simplified[1].x - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn path_eraser_splits_straight_line_at_circle_boundary() {
+        let line = vec![Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 100.0, y: 0.0 }];
+        let parts = erase_polyline_path(&line, Vec2 { x: 50.0, y: 0.0 }, 10.0);
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0][0].x - 0.0).abs() < 1e-6);
+        assert!((parts[0][1].x - 40.0).abs() < 1e-6);
+        assert!((parts[1][0].x - 60.0).abs() < 1e-6);
+        assert!((parts[1][1].x - 100.0).abs() < 1e-6);
     }
 }

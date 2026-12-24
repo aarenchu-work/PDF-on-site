@@ -12,6 +12,7 @@ import {
   solvePresetMmPerPt,
   solveTwoPointCalibration,
 } from '../wasm/cadCoreBridge';
+import { parsePageRangeInput } from '../utils/pageRanges';
 
 const PRESET_DENOMINATORS = [10, 20, 25, 50, 100, 150, 200, 500];
 const UNITS: LengthUnit[] = ['mm', 'cm', 'm', 'in', 'ft'];
@@ -44,7 +45,7 @@ interface CalibrationModalProps {
   ) => void;
   onUpdateSegmentMeta: (index: number, realLength: number | null, unit: LengthUnit) => void;
   onResetPicking: () => void;
-  onApplyCalibration: (result: CalibrationResult, applyToAllPages: boolean) => void;
+  onApplyCalibration: (result: CalibrationResult, targetPages: number[]) => void;
   onClose: () => void;
 }
 
@@ -74,8 +75,16 @@ export function CalibrationModal({
   );
   const [lengths, setLengths] = useState<string[]>(['', '', '']);
   const [lineUnits, setLineUnits] = useState<LengthUnit[]>(['mm', 'mm', 'mm']);
-  const [applyAll, setApplyAll] = useState<boolean>(false);
+  const [pagesInput, setPagesInput] = useState<string>(
+    pageCount > 1 ? `1-${pageCount}` : '1'
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setPagesInput(pageCount > 1 ? `1-${pageCount}` : '1');
+    }
+  }, [open, pageCount]);
 
   // Sync local fields when CalibrationModal opens or pickingSession updates
   useEffect(() => {
@@ -179,7 +188,12 @@ export function CalibrationModal({
       segments: 'segments' in preview ? preview.segments : undefined,
       updatedAt: new Date().toISOString(),
     };
-    onApplyCalibration(result, applyAll);
+    const targetPages = parsePageRangeInput(pagesInput, pageCount);
+    if (targetPages.length === 0) {
+      setErrorMsg(t('calibration.applyPagesInvalid', { count: pageCount }));
+      return;
+    }
+    onApplyCalibration(result, targetPages);
     onClose();
   };
 
@@ -507,19 +521,19 @@ export function CalibrationModal({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#475569]/70 px-4 py-3">
-          {pageCount > 1 ? (
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-[#dae2fd]">
-              <input
-                type="checkbox"
-                checked={applyAll}
-                onChange={(e) => setApplyAll(e.target.checked)}
-                className="h-4 w-4 accent-[#2665fd]"
-              />
-              {t('calibration.applyAllPages', { count: pageCount })}
-            </label>
-          ) : (
-            <span />
-          )}
+          <div className="flex items-center gap-2 text-xs text-[#dae2fd]">
+            <span className="shrink-0 text-[#93a3c8]">
+              {t('calibration.applyPagesLabel')}
+            </span>
+            <input
+              type="text"
+              value={pagesInput}
+              onChange={(e) => setPagesInput(e.target.value)}
+              title={t('calibration.applyPagesHint', { count: pageCount })}
+              placeholder={pageCount > 1 ? `1-${pageCount}` : '1'}
+              className="h-8 w-28 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2 text-xs font-medium text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+            />
+          </div>
 
           <div className="flex items-center gap-2">
             <button

@@ -207,9 +207,9 @@ export async function savePageConfig(config: PageConfigRecord): Promise<void> {
   await waitTx(tx);
 }
 
-export async function applyCalibrationToAllPages(
+export async function applyCalibrationToPages(
   projectId: string,
-  pageCount: number,
+  pageNumbers: number[],
   calibration: CalibrationResult
 ): Promise<void> {
   const existingConfigs = await listProjectPageConfigs(projectId);
@@ -218,7 +218,7 @@ export async function applyCalibrationToAllPages(
   const tx = db.transaction('pageConfigs', 'readwrite');
   const store = tx.objectStore('pageConfigs');
 
-  for (let p = 1; p <= pageCount; p++) {
+  for (const p of pageNumbers) {
     const prev = byPage.get(p);
     store.put({
       id: `${projectId}:${p}`,
