@@ -1,0 +1,16 @@
+{
+  "name": "cad-core",
+  "type": "module",
+  "description": "Precision geometry, multi-point calibration, spatial hit-testing, and version tree core for iPad PDF Editor",
+  "version": "0.1.0",
+  "files": [
+    "cad_core_bg.wasm",
+    "cad_core.js",
+    "cad_core.d.ts"
+  ],
+  "main": "cad_core.js",
+  "types": "cad_core.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

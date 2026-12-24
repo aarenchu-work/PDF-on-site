@@ -1,0 +1,1615 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  PointerEvent as ReactPointerEvent,
+  WheelEvent as ReactWheelEvent,
+} from 'react';
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+import { useTranslation } from 'react-i18next';
+import type {
+  ActiveTool,
+  AnnotationKind,
+  AnnotationRecord,
+  CalibrationResult,
+  CountGroupRecord,
+  LayerRecord,
+  LengthUnit,
+  TimeHighlightFilter,
+  Vec2,
+  ViewportState,
+  VirtualRulerState,
+} from '../types/models';
+import { Check, X } from 'lucide-react';
+import { buildOcgConfigWithOverrides } from '../services/pdfService';
+import {
+  findHitStroke,
+  formatLengthFromMm,
+  generateRevisionCloudPoints,
+  measureDistanceMm,
+  projectOntoRulerEdge,
+  rulerContainsPoint,
+  screenToPdf,
+  simplifyPolylineRdp,
+  snapOrtho45,
+  snapRulerAngle,
+  snapToRulerEdge,
+  type RulerSpecInput,
+  type StrokeHitCandidate,
+} from '../wasm/cadCoreBridge';
+import { evaluateAnnotationTimeVisual } from '../utils/timeUtils';
+import { drawAnnotationItem } from '../utils/canvasRenderers';
+import { VirtualRulerOverlay } from './VirtualRulerOverlay';
+import { LoupeOverlay } from './LoupeOverlay';
+import type { CalibrationPickingSession } from './CalibrationModal';
+
+const MM_PER_PDF_PT = 25.4 / 72;
+const RULER_HALF_WIDTH_PX = 34;
+
+export interface AlignPickSession {
+  mode: '1pt' | '2pt';
+  points: Vec2[];
+}
+
+interface PdfCanvasViewportProps {
+  pdfDoc: PDFDocumentProxy;
+  pageNumber: number;
+  viewport: ViewportState;
+  ocgVisibility: Record<string, boolean>;
+  baseOpacity: number;
+  fingerDrawMode: boolean;
+  orthoSnapEnabled: boolean;
+  activeTool: ActiveTool;
+  strokeColor: string;
+  strokeWidthPt: number;
+  layers: LayerRecord[];
+  activeLayer: LayerRecord | undefined;
+  annotations: AnnotationRecord[];
+  countGroups: CountGroupRecord[];
+  activeCountGroup: CountGroupRecord | undefined;
+  timeFilter: TimeHighlightFilter;
+  selectedAnnotationId: string | null;
+  calibration: CalibrationResult | null;
+  calibrationPick: CalibrationPickingSession | null;
+  alignPick: AlignPickSession | null;
+  ruler: VirtualRulerState;
+  onRulerChange: (next: VirtualRulerState) => void;
+  onViewportChange: (next: ViewportState) => void;
+  onPageSizeKnown: (size: { widthPt: number; heightPt: number }) => void;
+  onContainerResize: (size: { width: number; height: number }) => void;
+  onCreateAnnotation: (params: {
+    kind: AnnotationKind;
+    points: Vec2[];
+    isStraightRulerLine?: boolean;
+    text?: string;
+    fontSizePt?: number;
+    countGroupId?: string;
+    countNumber?: number;
+    overrideColor?: string;
+  }) => void;
+  onMoveAnnotation: (annotationId: string, deltaPdf: Vec2) => void;
+  onEraseHit: (annotationId: string) => void;
+  onSelectAnnotation: (annotationId: string | null) => void;
+  onBlockedAction: (reason: 'locked' | 'hidden') => void;
+  onCalibrationPointTap: (pdfPt: Vec2) => void;
+  onCalibrationDynamicSubmit: (
+    lineIndex: number,
+    realLength: number,
+    unit: LengthUnit
+  ) => void;
+  onCalibrationDynamicDiscard: (lineIndex: number) => void;
+  onAlignPointTap: (pdfPt: Vec2) => void;
+}
+
+interface DraftShape {
+  kind: AnnotationKind;
+  points: Vec2[];
+  isStraightRulerLine: boolean;
+}
+
+type TouchGestureMode = 'none' | 'pan_zoom' | 'ruler_single' | 'ruler_two';
+
+export function PdfCanvasViewport({
+  pdfDoc,
+  pageNumber,
+  viewport,
+  ocgVisibility,
+  baseOpacity,
+  fingerDrawMode,
+  orthoSnapEnabled,
+  activeTool,
+  strokeColor,
+  strokeWidthPt,
+  layers,
+  activeLayer,
+  annotations,
+  countGroups,
+  activeCountGroup,
+  timeFilter,
+  selectedAnnotationId,
+  calibration,
+  calibrationPick,
+  alignPick,
+  ruler,
+  onRulerChange,
+  onViewportChange,
+  onPageSizeKnown,
+  onContainerResize,
+  onCreateAnnotation,
+  onMoveAnnotation,
+  onEraseHit,
+  onSelectAnnotation,
+  onBlockedAction,
+  onCalibrationPointTap,
+  onCalibrationDynamicSubmit,
+  onCalibrationDynamicDiscard,
+  onAlignPointTap,
+}: PdfCanvasViewportProps) {
+  const { t } = useTranslation();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const markupCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [pageObj, setPageObj] = useState<PDFPageProxy | null>(null);
+  const [pageSize, setPageSize] = useState<{ widthPt: number; heightPt: number }>({
+    widthPt: 842,
+    heightPt: 595,
+  });
+  const [committedViewport, setCommittedViewport] = useState<ViewportState>(viewport);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 1024,
+    height: 768,
+  });
+  const [hoverInfo, setHoverInfo] = useState<{ pdf: Vec2; screen: Vec2 } | null>(null);
+  const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
+  const [activeSnapEdge, setActiveSnapEdge] = useState<number>(0);
+  const [pendingMeasureStart, setPendingMeasureStart] = useState<Vec2 | null>(null);
+  const [loupeActive, setLoupeActive] = useState<boolean>(false);
+  const [pendingTextAnchor, setPendingTextAnchor] = useState<{
+    pdf: Vec2;
+    screen: Vec2;
+    value: string;
+  } | null>(null);
+  const [dynamicCalibLength, setDynamicCalibLength] = useState<string>('');
+  const [dynamicCalibUnit, setDynamicCalibUnit] = useState<LengthUnit>('mm');
+
+  const renderTaskRef = useRef<RenderTask | null>(null);
+  const vpRef = useRef(viewport);
+  vpRef.current = viewport;
+  const rulerRef = useRef(ruler);
+  rulerRef.current = ruler;
+  const rawRulerAngleRef = useRef<number>(ruler.angleRad);
+
+  const touchesRef = useRef<Map<number, Vec2>>(new Map());
+  const touchModeRef = useRef<TouchGestureMode>('none');
+  const activeDrawPointerIdRef = useRef<number | null>(null);
+  const draftShapeRef = useRef<DraftShape | null>(null);
+  const dragStartScreenRef = useRef<Vec2 | null>(null);
+  const dragMoveSelectedRef = useRef<{ id: string; lastPdf: Vec2 } | null>(null);
+  const rulerEdgeLockRef = useRef<number | null>(null);
+  const erasedInDragRef = useRef<Set<string>>(new Set());
+
+  const countGroupsMap = useMemo(
+    () => new Map(countGroups.map((g) => [g.id, g])),
+    [countGroups]
+  );
+
+  const rulerLengthPx = useMemo(
+    () => Math.min(Math.max(containerSize.width * 0.58, 380), 680),
+    [containerSize.width]
+  );
+
+  const getRulerSpec = useCallback(
+    (vp: ViewportState, r: VirtualRulerState): RulerSpecInput => {
+      const safeZoom = Math.max(vp.zoom, 0.05);
+      return {
+        center: r.center,
+        angleRad: r.angleRad,
+        lengthPt: rulerLengthPx / safeZoom,
+        halfWidthPt: RULER_HALF_WIDTH_PX / safeZoom,
+      };
+    },
+    [rulerLengthPx]
+  );
+
+  useEffect(() => {
+    setPendingMeasureStart(null);
+    setPendingTextAnchor(null);
+  }, [activeTool, pageNumber]);
+
+  useEffect(() => {
+    if (calibrationPick?.pendingEndForInput) {
+      const seg = calibrationPick.segments[calibrationPick.targetLineIndex];
+      setDynamicCalibLength(
+        seg?.realLength && seg.realLength > 0 ? String(seg.realLength) : ''
+      );
+      setDynamicCalibUnit(seg?.unit ?? calibrationPick.defaultUnit ?? 'mm');
+    }
+  }, [
+    calibrationPick?.pendingEndForInput,
+    calibrationPick?.targetLineIndex,
+    calibrationPick?.segments,
+    calibrationPick?.defaultUnit,
+  ]);
+
+  // Observe container dimensions
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const size = {
+        width: Math.max(Math.round(rect.width), 1),
+        height: Math.max(Math.round(rect.height), 1),
+      };
+      setContainerSize(size);
+      onContainerResize(size);
+    };
+
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onContainerResize]);
+
+  // Load PDF page proxy
+  useEffect(() => {
+    let cancelled = false;
+    setPageObj(null);
+
+    void pdfDoc.getPage(pageNumber).then((page) => {
+      if (cancelled) return;
+      const vp1 = page.getViewport({ scale: 1 });
+      const size = { widthPt: vp1.width, heightPt: vp1.height };
+      setPageSize(size);
+      onPageSizeKnown(size);
+      setPageObj(page);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, pageNumber, onPageSizeKnown]);
+
+  // Memory-safe PDF base canvas render
+  useEffect(() => {
+    if (!pageObj) return;
+
+    const timer = window.setTimeout(async () => {
+      const canvas = pdfCanvasRef.current;
+      if (!canvas) return;
+
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.min(Math.round(containerSize.width * dpr), 4096);
+      const targetH = Math.min(Math.round(containerSize.height * dpr), 4096);
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = Math.max(targetW, 1);
+      offscreen.height = Math.max(targetH, 1);
+
+      const ctx = offscreen.getContext('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, offscreen.width, offscreen.height);
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(
+        viewport.offset_x * dpr,
+        viewport.offset_y * dpr,
+        pageSize.widthPt * viewport.zoom * dpr,
+        pageSize.heightPt * viewport.zoom * dpr
+      );
+      ctx.restore();
+
+      const pdfViewport = pageObj.getViewport({ scale: viewport.zoom });
+      const ocgConfig = await buildOcgConfigWithOverrides(pdfDoc, ocgVisibility);
+
+      const task = pageObj.render({
+        canvasContext: ctx,
+        viewport: pdfViewport,
+        transform: [dpr, 0, 0, dpr, viewport.offset_x * dpr, viewport.offset_y * dpr],
+        optionalContentConfigPromise: ocgConfig ? Promise.resolve(ocgConfig) : undefined,
+        background: 'rgba(0,0,0,0)',
+      });
+      renderTaskRef.current = task;
+
+      try {
+        await task.promise;
+        const dstCtx = canvas.getContext('2d');
+        if (dstCtx) {
+          canvas.width = offscreen.width;
+          canvas.height = offscreen.height;
+          dstCtx.clearRect(0, 0, canvas.width, canvas.height);
+          dstCtx.drawImage(offscreen, 0, 0);
+          setCommittedViewport(viewport);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'RenderingCancelledException') {
+          console.error('PDF render error:', err);
+        }
+      } finally {
+        offscreen.width = 0;
+        offscreen.height = 0;
+      }
+    }, 90);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [pageObj, pdfDoc, viewport, containerSize, pageSize, ocgVisibility]);
+
+  // Paint vector annotations, draft shapes, calibration & alignment markers
+  useEffect(() => {
+    const canvas = markupCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(Math.round(containerSize.width * dpr), 1);
+    const targetH = Math.max(Math.round(containerSize.height * dpr), 1);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, containerSize.width, containerSize.height);
+
+    ctx.save();
+    ctx.translate(viewport.offset_x, viewport.offset_y);
+    ctx.scale(viewport.zoom, viewport.zoom);
+
+    const layerMap = new Map(layers.map((l) => [l.id, l]));
+    const orderedLayers = layers
+      .filter((l) => l.scope === 'document' || l.scope === pageNumber)
+      .sort((a, b) => a.order - b.order);
+
+    for (const layer of orderedLayers) {
+      if (!layer.visible) continue;
+      const layerAnns = annotations.filter((a) => a.layerId === layer.id);
+      for (const ann of layerAnns) {
+        const timeVis = evaluateAnnotationTimeVisual(ann, timeFilter);
+        if (timeVis === 'hidden') continue;
+
+        const baseAlpha =
+          (ann.kind === 'highlight' ? 0.36 : ann.opacity) * layer.opacity;
+        const finalAlpha = timeVis === 'dimmed' ? baseAlpha * 0.15 : baseAlpha;
+
+        ctx.save();
+        ctx.globalAlpha = finalAlpha;
+        drawAnnotationItem(
+          ctx,
+          ann,
+          viewport.zoom,
+          calibration,
+          countGroupsMap,
+          timeVis === 'highlighted',
+          ann.id === selectedAnnotationId
+        );
+        ctx.restore();
+      }
+    }
+
+    if (draftShape && draftShape.points.length > 0) {
+      const layerAlpha = layerMap.get(activeLayer?.id ?? '')?.opacity ?? 1;
+      const synthetic: AnnotationRecord = {
+        id: '__draft__',
+        projectId: '',
+        pageNumber,
+        layerId: activeLayer?.id ?? '',
+        kind: draftShape.kind,
+        points: draftShape.points,
+        color: strokeColor,
+        strokeWidthPt:
+          draftShape.kind === 'highlight' ? strokeWidthPt * 3 : strokeWidthPt,
+        opacity: 1,
+        createdAt: '',
+        dateKey: '',
+        period: 'AM',
+        periodManuallySet: false,
+      };
+      ctx.save();
+      ctx.globalAlpha =
+        (draftShape.kind === 'highlight' ? 0.36 : 1) * layerAlpha;
+      drawAnnotationItem(
+        ctx,
+        synthetic,
+        viewport.zoom,
+        calibration,
+        countGroupsMap,
+        false,
+        false
+      );
+      ctx.restore();
+    }
+
+    // Pending measurement first tap indicator
+    if (pendingMeasureStart) {
+      ctx.save();
+      ctx.fillStyle = '#2665fd';
+      ctx.beginPath();
+      ctx.arc(pendingMeasureStart.x, pendingMeasureStart.y, 4 / Math.max(viewport.zoom, 0.25), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Calibration picking overlay
+    if (calibrationPick) {
+      const safeZoom = Math.max(viewport.zoom, 0.25);
+      calibrationPick.segments.forEach((seg, idx) => {
+        if (!seg) return;
+        ctx.save();
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 2.5 / safeZoom;
+        ctx.setLineDash([6 / safeZoom, 4 / safeZoom]);
+        ctx.beginPath();
+        ctx.moveTo(seg.start.x, seg.start.y);
+        ctx.lineTo(seg.end.x, seg.end.y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#22c55e';
+        for (const p of [seg.start, seg.end]) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4 / safeZoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.font = `700 ${11 / safeZoom}px Inter, sans-serif`;
+        const tag =
+          seg.realLength && seg.realLength > 0
+            ? `L${idx + 1}: ${seg.realLength} ${seg.unit}`
+            : `L${idx + 1}`;
+        ctx.fillText(
+          tag,
+          (seg.start.x + seg.end.x) * 0.5,
+          (seg.start.y + seg.end.y) * 0.5 - 6 / safeZoom
+        );
+        ctx.restore();
+      });
+
+      if (calibrationPick.pendingStart) {
+        ctx.save();
+        ctx.fillStyle = '#2665fd';
+        ctx.beginPath();
+        ctx.arc(calibrationPick.pendingStart.x, calibrationPick.pendingStart.y, 4.5 / safeZoom, 0, Math.PI * 2);
+        ctx.fill();
+        if (hoverInfo) {
+          ctx.strokeStyle = '#2665fd';
+          ctx.lineWidth = 2 / safeZoom;
+          ctx.setLineDash([5 / safeZoom, 4 / safeZoom]);
+          ctx.beginPath();
+          ctx.moveTo(calibrationPick.pendingStart.x, calibrationPick.pendingStart.y);
+          ctx.lineTo(hoverInfo.pdf.x, hoverInfo.pdf.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // Alignment picking overlay
+    if (alignPick) {
+      const safeZoom = Math.max(viewport.zoom, 0.25);
+      alignPick.points.forEach((p, idx) => {
+        ctx.save();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5 / safeZoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = `700 ${11 / safeZoom}px Inter, sans-serif`;
+        ctx.fillText(`R${idx + 1}`, p.x + 7 / safeZoom, p.y - 7 / safeZoom);
+        ctx.restore();
+      });
+    }
+
+    ctx.restore();
+  }, [
+    activeLayer?.id,
+    alignPick,
+    annotations,
+    calibration,
+    calibrationPick,
+    containerSize,
+    countGroupsMap,
+    draftShape,
+    hoverInfo,
+    layers,
+    pageNumber,
+    pendingMeasureStart,
+    selectedAnnotationId,
+    strokeColor,
+    strokeWidthPt,
+    timeFilter,
+    viewport,
+  ]);
+
+  useEffect(() => {
+    const pdfCanvas = pdfCanvasRef.current;
+    const markupCanvas = markupCanvasRef.current;
+    return () => {
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      if (pdfCanvas) {
+        pdfCanvas.width = 0;
+        pdfCanvas.height = 0;
+      }
+      if (markupCanvas) {
+        markupCanvas.width = 0;
+        markupCanvas.height = 0;
+      }
+    };
+  }, []);
+
+  const getLocalPoint = useCallback((clientX: number, clientY: number): Vec2 => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return { x: clientX, y: clientY };
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }, []);
+
+  const buildHitCandidates = useCallback((): StrokeHitCandidate[] => {
+    const editableLayerIds = new Set(
+      layers
+        .filter(
+          (l) =>
+            (l.scope === 'document' || l.scope === pageNumber) &&
+            l.visible &&
+            !l.locked
+        )
+        .map((l) => l.id)
+    );
+    const safeZoom = Math.max(viewport.zoom, 0.25);
+
+    return annotations
+      .filter((a) => {
+        if (!editableLayerIds.has(a.layerId)) return false;
+        return evaluateAnnotationTimeVisual(a, timeFilter) !== 'hidden';
+      })
+      .map((a) => {
+        let pts = a.points;
+        let halfStrokePt = a.strokeWidthPt * 0.5;
+        if (a.kind === 'highlight') {
+          halfStrokePt = a.strokeWidthPt * 1.5;
+        } else if (a.kind === 'count' && a.points.length >= 1) {
+          halfStrokePt = 11 / safeZoom;
+        } else if ((a.kind === 'rect' || a.kind === 'ellipse') && a.points.length >= 2) {
+          const [p1, p2] = a.points;
+          pts = [
+            { x: p1.x, y: p1.y },
+            { x: p2.x, y: p1.y },
+            { x: p2.x, y: p2.y },
+            { x: p1.x, y: p2.y },
+            { x: p1.x, y: p1.y },
+          ];
+        } else if (a.kind === 'cloud' && a.points.length >= 2) {
+          pts = generateRevisionCloudPoints(a.points[0], a.points[1], 12 / safeZoom);
+        } else if (a.kind === 'text' && a.points.length >= 1) {
+          const fs = a.fontSizePt ?? 14;
+          const approxW = Math.max((a.text?.length ?? 4) * fs * 0.6, 40);
+          const approxH = fs * 1.4;
+          const p = a.points[0];
+          pts = [
+            p,
+            { x: p.x + approxW, y: p.y },
+            { x: p.x + approxW, y: p.y + approxH },
+            { x: p.x, y: p.y + approxH },
+            p,
+          ];
+          halfStrokePt = 6 / safeZoom;
+        }
+        return {
+          id: a.id,
+          points: pts,
+          halfStrokePt,
+        };
+      });
+  }, [annotations, layers, pageNumber, timeFilter, viewport.zoom]);
+
+  const tryEraseAt = useCallback(
+    (pdfPt: Vec2) => {
+      const candidates = buildHitCandidates();
+      const hitId = findHitStroke(
+        candidates,
+        pdfPt,
+        10 / Math.max(vpRef.current.zoom, 0.25)
+      );
+      if (hitId && !erasedInDragRef.current.has(hitId)) {
+        erasedInDragRef.current.add(hitId);
+        onEraseHit(hitId);
+      }
+    },
+    [buildHitCandidates, onEraseHit]
+  );
+
+  const checkEditableLayer = useCallback((): boolean => {
+    if (!activeLayer || !activeLayer.visible) {
+      onBlockedAction('hidden');
+      return false;
+    }
+    if (activeLayer.locked) {
+      onBlockedAction('locked');
+      return false;
+    }
+    return true;
+  }, [activeLayer, onBlockedAction]);
+
+  const beginToolAction = useCallback(
+    (pointerId: number, screenPt: Vec2) => {
+      const vp = vpRef.current;
+      let pdfPt = screenToPdf(vp, screenPt);
+
+      if (calibrationPick) {
+        if (calibrationPick.pendingEndForInput) {
+          return;
+        }
+        if (orthoSnapEnabled && calibrationPick.pendingStart) {
+          pdfPt = snapOrtho45(calibrationPick.pendingStart, pdfPt);
+        }
+        onCalibrationPointTap(pdfPt);
+        return;
+      }
+
+      if (alignPick) {
+        onAlignPointTap(pdfPt);
+        return;
+      }
+
+      if (activeTool === 'select') {
+        const candidates = buildHitCandidates();
+        const hitId = findHitStroke(
+          candidates,
+          pdfPt,
+          10 / Math.max(vp.zoom, 0.25)
+        );
+        onSelectAnnotation(hitId);
+        if (hitId) {
+          activeDrawPointerIdRef.current = pointerId;
+          dragMoveSelectedRef.current = { id: hitId, lastPdf: pdfPt };
+        }
+        return;
+      }
+
+      if (activeTool === 'eraser') {
+        if (!checkEditableLayer()) return;
+        activeDrawPointerIdRef.current = pointerId;
+        erasedInDragRef.current.clear();
+        tryEraseAt(pdfPt);
+        return;
+      }
+
+      if (activeTool === 'count') {
+        if (!checkEditableLayer()) return;
+        if (!activeCountGroup) return;
+        onCreateAnnotation({
+          kind: 'count',
+          points: [pdfPt],
+          countGroupId: activeCountGroup.id,
+          countNumber: activeCountGroup.nextNumber,
+          overrideColor: activeCountGroup.color,
+        });
+        return;
+      }
+
+      if (activeTool === 'text') {
+        if (!checkEditableLayer()) return;
+        setPendingTextAnchor({ pdf: pdfPt, screen: screenPt, value: '' });
+        return;
+      }
+
+      if (activeTool === 'measure') {
+        if (!checkEditableLayer()) return;
+        if (pendingMeasureStart) {
+          const endPt = orthoSnapEnabled ? snapOrtho45(pendingMeasureStart, pdfPt) : pdfPt;
+          if (Math.hypot(endPt.x - pendingMeasureStart.x, endPt.y - pendingMeasureStart.y) >= 1) {
+            onCreateAnnotation({
+              kind: 'measurement',
+              points: [pendingMeasureStart, endPt],
+            });
+          }
+          setPendingMeasureStart(null);
+          return;
+        }
+        activeDrawPointerIdRef.current = pointerId;
+        dragStartScreenRef.current = screenPt;
+        setLoupeActive(true);
+        const initial: DraftShape = {
+          kind: 'measurement',
+          points: [pdfPt, pdfPt],
+          isStraightRulerLine: false,
+        };
+        draftShapeRef.current = initial;
+        setDraftShape(initial);
+        return;
+      }
+
+      if (
+        activeTool === 'arrow' ||
+        activeTool === 'rect' ||
+        activeTool === 'ellipse' ||
+        activeTool === 'cloud'
+      ) {
+        if (!checkEditableLayer()) return;
+        activeDrawPointerIdRef.current = pointerId;
+        const initial: DraftShape = {
+          kind: activeTool,
+          points: [pdfPt, pdfPt],
+          isStraightRulerLine: false,
+        };
+        draftShapeRef.current = initial;
+        setDraftShape(initial);
+        return;
+      }
+
+      if (activeTool === 'pen' || activeTool === 'highlighter') {
+        if (!checkEditableLayer()) return;
+        const kind = activeTool === 'highlighter' ? 'highlight' : 'stroke';
+        let startPt = pdfPt;
+        let straight = false;
+        rulerEdgeLockRef.current = null;
+
+        if (rulerRef.current.visible) {
+          const spec = getRulerSpec(vp, rulerRef.current);
+          const snap = snapToRulerEdge(spec, pdfPt, 24 / Math.max(vp.zoom, 0.25));
+          if (snap.snapped) {
+            rulerEdgeLockRef.current = snap.edgeSign;
+            setActiveSnapEdge(snap.edgeSign);
+            startPt = snap.point;
+            straight = true;
+          }
+        }
+
+        activeDrawPointerIdRef.current = pointerId;
+        const initial: DraftShape = {
+          kind,
+          points: straight ? [startPt, startPt] : [startPt],
+          isStraightRulerLine: straight,
+        };
+        draftShapeRef.current = initial;
+        setDraftShape(initial);
+      }
+    },
+    [
+      activeCountGroup,
+      activeTool,
+      alignPick,
+      buildHitCandidates,
+      calibrationPick,
+      checkEditableLayer,
+      getRulerSpec,
+      onAlignPointTap,
+      onCalibrationPointTap,
+      onCreateAnnotation,
+      onSelectAnnotation,
+      orthoSnapEnabled,
+      pendingMeasureStart,
+      tryEraseAt,
+    ]
+  );
+
+  const extendToolAction = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, screenPt: Vec2) => {
+      const vp = vpRef.current;
+      const pdfPt = screenToPdf(vp, screenPt);
+
+      if (dragMoveSelectedRef.current) {
+        const dx = pdfPt.x - dragMoveSelectedRef.current.lastPdf.x;
+        const dy = pdfPt.y - dragMoveSelectedRef.current.lastPdf.y;
+        if (Math.hypot(dx, dy) > 0.05) {
+          onMoveAnnotation(dragMoveSelectedRef.current.id, { x: dx, y: dy });
+          dragMoveSelectedRef.current.lastPdf = pdfPt;
+        }
+        return;
+      }
+
+      if (activeTool === 'eraser') {
+        tryEraseAt(pdfPt);
+        return;
+      }
+
+      const current = draftShapeRef.current;
+      if (!current) return;
+
+      if (
+        current.kind === 'measurement' ||
+        current.kind === 'arrow' ||
+        current.kind === 'rect' ||
+        current.kind === 'ellipse' ||
+        current.kind === 'cloud'
+      ) {
+        const anchor = current.points[0];
+        const nextEnd =
+          orthoSnapEnabled && (current.kind === 'measurement' || current.kind === 'arrow')
+            ? snapOrtho45(anchor, pdfPt)
+            : pdfPt;
+        const next: DraftShape = { ...current, points: [anchor, nextEnd] };
+        draftShapeRef.current = next;
+        setDraftShape(next);
+        return;
+      }
+
+      if (rulerEdgeLockRef.current !== null && rulerRef.current.visible) {
+        const spec = getRulerSpec(vp, rulerRef.current);
+        const projected = projectOntoRulerEdge(
+          spec,
+          rulerEdgeLockRef.current,
+          pdfPt
+        );
+        const next: DraftShape = {
+          ...current,
+          points: [current.points[0], projected],
+        };
+        draftShapeRef.current = next;
+        setDraftShape(next);
+        return;
+      }
+
+      const nativeEv = e.nativeEvent;
+      const coalesced =
+        typeof nativeEv.getCoalescedEvents === 'function'
+          ? nativeEv.getCoalescedEvents()
+          : [nativeEv];
+      const appended: Vec2[] = [];
+      for (const sub of coalesced) {
+        const local = getLocalPoint(sub.clientX, sub.clientY);
+        const p = screenToPdf(vp, local);
+        const prev =
+          appended.length > 0
+            ? appended[appended.length - 1]
+            : current.points[current.points.length - 1];
+        if (Math.hypot(p.x - prev.x, p.y - prev.y) >= 0.3 / Math.max(vp.zoom, 0.25)) {
+          appended.push(p);
+        }
+      }
+
+      if (appended.length > 0) {
+        const next: DraftShape = {
+          ...current,
+          points: [...current.points, ...appended],
+        };
+        draftShapeRef.current = next;
+        setDraftShape(next);
+      }
+    },
+    [
+      activeTool,
+      getLocalPoint,
+      getRulerSpec,
+      onMoveAnnotation,
+      orthoSnapEnabled,
+      tryEraseAt,
+    ]
+  );
+
+  const finishToolAction = useCallback(
+    (endScreenPt: Vec2) => {
+      const current = draftShapeRef.current;
+      const startScreen = dragStartScreenRef.current;
+      activeDrawPointerIdRef.current = null;
+      dragMoveSelectedRef.current = null;
+      dragStartScreenRef.current = null;
+      rulerEdgeLockRef.current = null;
+      erasedInDragRef.current.clear();
+      setActiveSnapEdge(0);
+      setLoupeActive(false);
+
+      if (!current) return;
+      draftShapeRef.current = null;
+      setDraftShape(null);
+
+      if (current.kind === 'measurement') {
+        const dragScreenDist = startScreen
+          ? Math.hypot(endScreenPt.x - startScreen.x, endScreenPt.y - startScreen.y)
+          : 999;
+        if (dragScreenDist < 6) {
+          // Tap-tap measurement: keep first endpoint and wait for 2nd tap
+          setPendingMeasureStart(current.points[0]);
+          return;
+        }
+        const [a, b] = current.points;
+        if (Math.hypot(b.x - a.x, b.y - a.y) >= 1) {
+          onCreateAnnotation({ kind: 'measurement', points: [a, b] });
+        }
+        return;
+      }
+
+      if (
+        current.kind === 'arrow' ||
+        current.kind === 'rect' ||
+        current.kind === 'ellipse' ||
+        current.kind === 'cloud'
+      ) {
+        const [a, b] = current.points;
+        if (Math.hypot(b.x - a.x, b.y - a.y) >= 2) {
+          onCreateAnnotation({ kind: current.kind, points: [a, b] });
+        }
+        return;
+      }
+
+      if (current.isStraightRulerLine) {
+        const [a, b] = current.points;
+        if (a && b && Math.hypot(b.x - a.x, b.y - a.y) >= 0.4) {
+          onCreateAnnotation({
+            kind: current.kind,
+            points: [a, b],
+            isStraightRulerLine: true,
+          });
+        }
+        return;
+      }
+
+      const simplified = simplifyPolylineRdp(
+        current.points,
+        0.35 / Math.max(vpRef.current.zoom, 0.25)
+      );
+      if (simplified.length >= 1) {
+        onCreateAnnotation({
+          kind: current.kind,
+          points: simplified,
+          isStraightRulerLine: false,
+        });
+      }
+    },
+    [onCreateAnnotation]
+  );
+
+  const handlePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      const vp = vpRef.current;
+      const pdfPt = screenToPdf(vp, pt);
+
+      if (e.pointerType === 'pen') {
+        setHoverInfo({ pdf: pdfPt, screen: pt });
+        if (activeTool !== 'pan' || calibrationPick || alignPick) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          beginToolAction(e.pointerId, pt);
+        } else if (rulerRef.current.visible) {
+          const spec = getRulerSpec(vp, rulerRef.current);
+          if (rulerContainsPoint(spec, pdfPt, 4 / Math.max(vp.zoom, 0.25))) {
+            touchesRef.current.set(e.pointerId, pt);
+            touchModeRef.current = 'ruler_single';
+          }
+        }
+        return;
+      }
+
+      if (e.pointerType === 'mouse') {
+        if (!calibrationPick && !alignPick && rulerRef.current.visible) {
+          const spec = getRulerSpec(vp, rulerRef.current);
+          const snap = snapToRulerEdge(spec, pdfPt, 20 / Math.max(vp.zoom, 0.25));
+          const insideRuler = rulerContainsPoint(spec, pdfPt, 0);
+          if (insideRuler && (activeTool === 'pan' || !snap.snapped)) {
+            touchesRef.current.set(e.pointerId, pt);
+            touchModeRef.current = 'ruler_single';
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
+
+        if (activeTool !== 'pan' || calibrationPick || alignPick) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          beginToolAction(e.pointerId, pt);
+          return;
+        }
+
+        touchesRef.current.set(e.pointerId, pt);
+        touchModeRef.current = 'pan_zoom';
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (e.pointerType === 'touch') {
+        touchesRef.current.set(e.pointerId, pt);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+
+        const r = rulerRef.current;
+        const spec = r.visible ? getRulerSpec(vp, r) : null;
+
+        if (touchesRef.current.size === 1) {
+          if (!calibrationPick && !alignPick && spec && rulerContainsPoint(spec, pdfPt, 10 / Math.max(vp.zoom, 0.25))) {
+            touchModeRef.current = 'ruler_single';
+            return;
+          }
+
+          if (calibrationPick || alignPick || (fingerDrawMode && activeTool !== 'pan')) {
+            beginToolAction(e.pointerId, pt);
+            return;
+          }
+
+          touchModeRef.current = 'pan_zoom';
+          return;
+        }
+
+        if (touchesRef.current.size >= 2) {
+          if (activeDrawPointerIdRef.current !== null) {
+            activeDrawPointerIdRef.current = null;
+            draftShapeRef.current = null;
+            rulerEdgeLockRef.current = null;
+            setDraftShape(null);
+            setActiveSnapEdge(0);
+            setLoupeActive(false);
+          }
+
+          const entries = Array.from(touchesRef.current.values());
+          const p1Pdf = screenToPdf(vp, entries[0]);
+          const p2Pdf = screenToPdf(vp, entries[1]);
+          const margin = 28 / Math.max(vp.zoom, 0.25);
+
+          if (
+            spec &&
+            (touchModeRef.current === 'ruler_single' ||
+              rulerContainsPoint(spec, p1Pdf, margin) ||
+              rulerContainsPoint(spec, p2Pdf, margin))
+          ) {
+            touchModeRef.current = 'ruler_two';
+            rawRulerAngleRef.current = r.angleRad;
+          } else {
+            touchModeRef.current = 'pan_zoom';
+          }
+        }
+      }
+    },
+    [activeTool, alignPick, beginToolAction, calibrationPick, fingerDrawMode, getLocalPoint, getRulerSpec]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      const vp = vpRef.current;
+      let pdfPt = screenToPdf(vp, pt);
+
+      if (calibrationPick && orthoSnapEnabled && calibrationPick.pendingStart) {
+        pdfPt = snapOrtho45(calibrationPick.pendingStart, pdfPt);
+      }
+
+      if (e.pointerType === 'pen' || calibrationPick || alignPick || activeTool === 'measure') {
+        setHoverInfo({ pdf: pdfPt, screen: pt });
+
+        if (
+          e.pointerType === 'pen' &&
+          activeDrawPointerIdRef.current === null &&
+          rulerRef.current.visible &&
+          (activeTool === 'pen' || activeTool === 'highlighter')
+        ) {
+          const spec = getRulerSpec(vp, rulerRef.current);
+          const snap = snapToRulerEdge(spec, pdfPt, 24 / Math.max(vp.zoom, 0.25));
+          setActiveSnapEdge(snap.snapped ? snap.edgeSign : 0);
+          if (snap.snapped) {
+            setHoverInfo({
+              pdf: snap.point,
+              screen: {
+                x: snap.point.x * vp.zoom + vp.offset_x,
+                y: snap.point.y * vp.zoom + vp.offset_y,
+              },
+            });
+          }
+        }
+      }
+
+      if (activeDrawPointerIdRef.current === e.pointerId) {
+        extendToolAction(e, pt);
+        return;
+      }
+
+      const prevTouches = touchesRef.current;
+      if (!prevTouches.has(e.pointerId)) return;
+
+      if (touchModeRef.current === 'ruler_single') {
+        const prev = prevTouches.get(e.pointerId)!;
+        const dxPdf = (pt.x - prev.x) / Math.max(vp.zoom, 0.05);
+        const dyPdf = (pt.y - prev.y) / Math.max(vp.zoom, 0.05);
+        prevTouches.set(e.pointerId, pt);
+        onRulerChange({
+          ...rulerRef.current,
+          center: {
+            x: rulerRef.current.center.x + dxPdf,
+            y: rulerRef.current.center.y + dyPdf,
+          },
+        });
+        return;
+      }
+
+      if (touchModeRef.current === 'ruler_two' && prevTouches.size >= 2) {
+        const entries = Array.from(prevTouches.entries());
+        const [id1, p1] = entries[0];
+        const [id2, p2] = entries[1];
+
+        const oldMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+        const oldAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+
+        prevTouches.set(e.pointerId, pt);
+
+        const np1 = id1 === e.pointerId ? pt : p1;
+        const np2 = id2 === e.pointerId ? pt : p2;
+        const newMid = { x: (np1.x + np2.x) * 0.5, y: (np1.y + np2.y) * 0.5 };
+        const newAngle = Math.atan2(np2.y - np1.y, np2.x - np1.x);
+
+        let deltaAngle = newAngle - oldAngle;
+        while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+        while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+
+        const dxPdf = (newMid.x - oldMid.x) / Math.max(vp.zoom, 0.05);
+        const dyPdf = (newMid.y - oldMid.y) / Math.max(vp.zoom, 0.05);
+
+        rawRulerAngleRef.current += deltaAngle;
+        if (rulerRef.current.angleSnapEnabled) {
+          const snapped = snapRulerAngle(rawRulerAngleRef.current, 2.5);
+          onRulerChange({
+            ...rulerRef.current,
+            center: {
+              x: rulerRef.current.center.x + dxPdf,
+              y: rulerRef.current.center.y + dyPdf,
+            },
+            angleRad: snapped.angleRad,
+            snappedDeg: snapped.snapped ? snapped.snappedDeg : null,
+          });
+        } else {
+          onRulerChange({
+            ...rulerRef.current,
+            center: {
+              x: rulerRef.current.center.x + dxPdf,
+              y: rulerRef.current.center.y + dyPdf,
+            },
+            angleRad: rawRulerAngleRef.current,
+            snappedDeg: null,
+          });
+        }
+        return;
+      }
+
+      if (touchModeRef.current === 'pan_zoom') {
+        if (prevTouches.size === 1) {
+          const prev = prevTouches.get(e.pointerId)!;
+          prevTouches.set(e.pointerId, pt);
+          onViewportChange({
+            ...vp,
+            offset_x: vp.offset_x + (pt.x - prev.x),
+            offset_y: vp.offset_y + (pt.y - prev.y),
+          });
+          return;
+        }
+
+        if (prevTouches.size >= 2) {
+          const entries = Array.from(prevTouches.entries());
+          const [id1, p1] = entries[0];
+          const [id2, p2] = entries[1];
+          const oldCenter = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+          const oldDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
+          prevTouches.set(e.pointerId, pt);
+
+          const np1 = id1 === e.pointerId ? pt : p1;
+          const np2 = id2 === e.pointerId ? pt : p2;
+          const newCenter = { x: (np1.x + np2.x) * 0.5, y: (np1.y + np2.y) * 0.5 };
+          const newDist = Math.hypot(np2.x - np1.x, np2.y - np1.y);
+
+          const factor = oldDist > 4 ? newDist / oldDist : 1;
+          const nextZoom = Math.min(Math.max(vp.zoom * factor, 0.08), 20);
+          const applied = nextZoom / vp.zoom;
+
+          onViewportChange({
+            zoom: nextZoom,
+            offset_x: newCenter.x - (oldCenter.x - vp.offset_x) * applied,
+            offset_y: newCenter.y - (oldCenter.y - vp.offset_y) * applied,
+          });
+        }
+      }
+    },
+    [
+      activeTool,
+      alignPick,
+      calibrationPick,
+      extendToolAction,
+      getLocalPoint,
+      getRulerSpec,
+      onRulerChange,
+      onViewportChange,
+      orthoSnapEnabled,
+    ]
+  );
+
+  const handlePointerUpOrCancel = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      if (activeDrawPointerIdRef.current === e.pointerId) {
+        finishToolAction(pt);
+      }
+      if (e.type === 'pointerleave' || e.type === 'pointercancel') {
+        setHoverInfo(null);
+        setActiveSnapEdge(0);
+      }
+
+      touchesRef.current.delete(e.pointerId);
+      if (touchesRef.current.size === 0) {
+        touchModeRef.current = 'none';
+      } else if (touchesRef.current.size === 1 && touchModeRef.current === 'ruler_two') {
+        touchModeRef.current = 'ruler_single';
+      }
+    },
+    [finishToolAction, getLocalPoint]
+  );
+
+  const handleWheel = useCallback(
+    (e: ReactWheelEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      const vp = vpRef.current;
+      const factor = Math.exp(-e.deltaY * 0.0018);
+      const nextZoom = Math.min(Math.max(vp.zoom * factor, 0.08), 20);
+      const applied = nextZoom / vp.zoom;
+
+      onViewportChange({
+        zoom: nextZoom,
+        offset_x: pt.x - (pt.x - vp.offset_x) * applied,
+        offset_y: pt.y - (pt.y - vp.offset_y) * applied,
+      });
+    },
+    [getLocalPoint, onViewportChange]
+  );
+
+  const relScale = committedViewport.zoom > 0 ? viewport.zoom / committedViewport.zoom : 1;
+  const relX = viewport.offset_x - committedViewport.offset_x * relScale;
+  const relY = viewport.offset_y - committedViewport.offset_y * relScale;
+
+  let liveLengthBadge: { screen: Vec2; label: string } | null = null;
+  if (draftShape?.isStraightRulerLine && draftShape.points.length >= 2) {
+    const [a, b] = draftShape.points;
+    const mmPerPt = calibration ? calibration.mmPerPdfPoint : MM_PER_PDF_PT;
+    const mm = measureDistanceMm(a, b, mmPerPt);
+    const unit = calibration ? calibration.displayUnit : 'mm';
+    liveLengthBadge = {
+      screen: {
+        x: b.x * viewport.zoom + viewport.offset_x,
+        y: b.y * viewport.zoom + viewport.offset_y,
+      },
+      label: calibration
+        ? formatLengthFromMm(mm, unit)
+        : `${formatLengthFromMm(mm, 'mm')} · ${t('editor.uncalibratedRef')}`,
+    };
+  }
+
+  const showLoupe = Boolean(
+    hoverInfo &&
+      ((calibrationPick !== null && calibrationPick.pendingEndForInput === null) ||
+        alignPick !== null ||
+        loupeActive ||
+        (activeTool === 'measure' && pendingMeasureStart !== null))
+  );
+
+  const dynamicInputSeg = calibrationPick?.pendingEndForInput
+    ? calibrationPick.segments[calibrationPick.targetLineIndex]
+    : null;
+  const dynamicInputScreen = calibrationPick?.pendingEndForInput
+    ? {
+        x: calibrationPick.pendingEndForInput.x * viewport.zoom + viewport.offset_x,
+        y: calibrationPick.pendingEndForInput.y * viewport.zoom + viewport.offset_y,
+      }
+    : null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="blueprint-canvas-surface relative h-full w-full overflow-hidden bg-[#0b1326]"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUpOrCancel}
+      onPointerCancel={handlePointerUpOrCancel}
+      onPointerLeave={handlePointerUpOrCancel}
+      onWheel={handleWheel}
+    >
+      <canvas
+        ref={pdfCanvasRef}
+        className="pointer-events-none absolute left-0 top-0 h-full w-full"
+        style={{
+          opacity: baseOpacity,
+          transformOrigin: '0 0',
+          transform: `translate3d(${relX}px, ${relY}px, 0) scale(${relScale})`,
+        }}
+      />
+
+      <canvas
+        ref={markupCanvasRef}
+        className="pointer-events-none absolute left-0 top-0 h-full w-full"
+      />
+
+      {/* Paper Border */}
+      <div
+        className="pointer-events-none absolute left-0 top-0 border border-[#475569]/70"
+        style={{
+          transformOrigin: '0 0',
+          transform: `translate3d(${viewport.offset_x}px, ${viewport.offset_y}px, 0)`,
+          width: `${pageSize.widthPt * viewport.zoom}px`,
+          height: `${pageSize.heightPt * viewport.zoom}px`,
+        }}
+      />
+
+      {/* Virtual Transparent Ruler */}
+      <VirtualRulerOverlay
+        ruler={ruler}
+        viewport={viewport}
+        lengthPx={rulerLengthPx}
+        halfWidthPx={RULER_HALF_WIDTH_PX}
+        calibration={calibration}
+        activeSnapEdge={activeSnapEdge}
+        onRotateDeltaDeg={(deltaDeg) => {
+          const nextRad = ruler.angleRad + (deltaDeg * Math.PI) / 180;
+          const wrappedDeg = ((((nextRad * 180) / Math.PI + 180) % 360) + 360) % 360 - 180;
+          const wrappedRad = (wrappedDeg * Math.PI) / 180;
+          rawRulerAngleRef.current = wrappedRad;
+          onRulerChange({
+            ...ruler,
+            angleRad: wrappedRad,
+            snappedDeg: null,
+          });
+        }}
+        onSetExactDeg={(deg) => {
+          const wrappedDeg = ((((deg + 180) % 360) + 360) % 360) - 180;
+          const rad = (wrappedDeg * Math.PI) / 180;
+          rawRulerAngleRef.current = rad;
+          onRulerChange({
+            ...ruler,
+            angleRad: rad,
+            snappedDeg: null,
+          });
+        }}
+        onDragRotateAngle={(nextAngleRad) => {
+          rawRulerAngleRef.current = nextAngleRad;
+          if (ruler.angleSnapEnabled) {
+            const snapped = snapRulerAngle(nextAngleRad, 2.5);
+            onRulerChange({
+              ...ruler,
+              angleRad: snapped.angleRad,
+              snappedDeg: snapped.snapped ? snapped.snappedDeg : null,
+            });
+          } else {
+            const wrappedDeg =
+              ((((nextAngleRad * 180) / Math.PI + 180) % 360) + 360) % 360 - 180;
+            onRulerChange({
+              ...ruler,
+              angleRad: (wrappedDeg * Math.PI) / 180,
+              snappedDeg: null,
+            });
+          }
+        }}
+        onToggleAngleSnap={() =>
+          onRulerChange({
+            ...ruler,
+            angleSnapEnabled: !ruler.angleSnapEnabled,
+            snappedDeg: null,
+          })
+        }
+      />
+
+      {/* Loupe Magnifier */}
+      <LoupeOverlay
+        active={showLoupe}
+        screenPt={hoverInfo?.screen ?? null}
+        pdfPt={hoverInfo?.pdf ?? null}
+        viewport={viewport}
+        pdfCanvas={pdfCanvasRef.current}
+        markupCanvas={markupCanvasRef.current}
+        committedViewport={committedViewport}
+        containerSize={containerSize}
+      />
+
+      {/* Live Straight-line Length Badge */}
+      {liveLengthBadge && (
+        <div
+          className="pointer-events-none absolute left-0 top-0 z-20 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-2.5 py-1 text-xs font-semibold text-[#dae2fd]"
+          style={{
+            transform: `translate(${liveLengthBadge.screen.x + 14}px, ${Math.max(
+              liveLengthBadge.screen.y - 34,
+              10
+            )}px)`,
+          }}
+        >
+          {liveLengthBadge.label}
+        </div>
+      )}
+
+      {/* AutoCAD-style Compact Floating Dynamic Input for 2-pt / 6-pt Calibration */}
+      {calibrationPick?.pendingEndForInput && dynamicInputScreen && dynamicInputSeg && (
+        <div
+          className="absolute z-40 w-[224px] rounded-[8px] border border-[#2665fd] bg-[#111c36]/95 p-2"
+          style={{
+            left: `${Math.min(
+              Math.max(dynamicInputScreen.x + 12, 12),
+              Math.max(containerSize.width - 236, 12)
+            )}px`,
+            top: `${Math.min(
+              Math.max(dynamicInputScreen.y - 26, 12),
+              Math.max(containerSize.height - 96, 12)
+            )}px`,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium text-[#93a3c8]">
+            <span className="text-[#dae2fd]">
+              {t('editor.dynamicInputTitle', {
+                line: calibrationPick.targetLineIndex + 1,
+                total: calibrationPick.mode === 'six-point' ? 3 : 1,
+              })}
+            </span>
+            <span>
+              {Math.hypot(
+                dynamicInputSeg.end.x - dynamicInputSeg.start.x,
+                dynamicInputSeg.end.y - dynamicInputSeg.start.y
+              ).toFixed(1)}{' '}
+              pt
+            </span>
+          </div>
+          <form
+            className="flex items-center gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const val = Number(dynamicCalibLength);
+              if (!Number.isFinite(val) || val <= 0) return;
+              onCalibrationDynamicSubmit(
+                calibrationPick.targetLineIndex,
+                val,
+                dynamicCalibUnit
+              );
+            }}
+          >
+            <input
+              type="number"
+              inputMode="decimal"
+              step="any"
+              min={0.001}
+              autoFocus
+              value={dynamicCalibLength}
+              onChange={(e) => setDynamicCalibLength(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onCalibrationDynamicDiscard(calibrationPick.targetLineIndex);
+                }
+              }}
+              placeholder="3000"
+              className="h-8 min-w-0 flex-1 rounded-[8px] border border-[#2665fd] bg-[#0b1326] px-2 text-xs font-semibold text-[#dae2fd] placeholder-[#93a3c8] focus:outline-none"
+            />
+            <select
+              value={dynamicCalibUnit}
+              onChange={(e) => setDynamicCalibUnit(e.target.value as LengthUnit)}
+              className="h-8 rounded-[8px] border border-[#475569] bg-[#0b1326] px-1 text-[11px] text-[#dae2fd] focus:outline-none"
+            >
+              {(['mm', 'cm', 'm', 'in', 'ft'] as const).map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={!Number.isFinite(Number(dynamicCalibLength)) || Number(dynamicCalibLength) <= 0}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#2665fd] text-white disabled:opacity-40"
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onCalibrationDynamicDiscard(calibrationPick.targetLineIndex)}
+              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326] text-[#93a3c8] hover:text-[#ffb4ab]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Floating Text Box Input (Scribble / Keyboard compatible) */}
+      {pendingTextAnchor && (
+        <div
+          className="absolute z-40 w-64 rounded-[8px] border border-[#2665fd] bg-[#111c36] p-2.5"
+          style={{
+            left: `${Math.min(Math.max(pendingTextAnchor.screen.x, 12), containerSize.width - 270)}px`,
+            top: `${Math.min(Math.max(pendingTextAnchor.screen.y, 12), containerSize.height - 140)}px`,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <textarea
+            autoFocus
+            rows={2}
+            value={pendingTextAnchor.value}
+            onChange={(e) =>
+              setPendingTextAnchor((prev) =>
+                prev ? { ...prev, value: e.target.value } : null
+              )
+            }
+            placeholder={t('editor.textPlaceholder')}
+            className="w-full rounded-[8px] border border-[#475569] bg-[#0b1326] p-2 text-xs text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+          />
+          <div className="mt-2 flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPendingTextAnchor(null)}
+              className="h-7 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2.5 text-xs text-[#dae2fd]"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const txt = pendingTextAnchor.value.trim();
+                if (txt) {
+                  onCreateAnnotation({
+                    kind: 'text',
+                    points: [pendingTextAnchor.pdf],
+                    text: txt,
+                    fontSizePt: 14,
+                  });
+                }
+                setPendingTextAnchor(null);
+              }}
+              className="h-7 rounded-[8px] bg-[#2665fd] px-3 text-xs font-medium text-white"
+            >
+              {t('common.save')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Apple Pencil Pro Hover Crosshair */}
+      {hoverInfo && !liveLengthBadge && !showLoupe && (
+        <>
+          <div
+            className="pointer-events-none absolute left-0 top-0 h-px w-full bg-[#2665fd]/35"
+            style={{ transform: `translateY(${hoverInfo.screen.y}px)` }}
+          />
+          <div
+            className="pointer-events-none absolute left-0 top-0 h-full w-px bg-[#2665fd]/35"
+            style={{ transform: `translateX(${hoverInfo.screen.x}px)` }}
+          />
+          <div
+            className="pointer-events-none absolute left-0 top-0 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-[8px] border"
+            style={{
+              borderColor: activeSnapEdge !== 0 ? '#2665fd' : '#dae2fd',
+              transform: `translate(${hoverInfo.screen.x}px, ${hoverInfo.screen.y}px)`,
+            }}
+          />
+          <div
+            className="pointer-events-none absolute left-0 top-0 rounded-[8px] border border-[#475569] bg-[#111c36] px-2 py-0.5 text-[11px] font-medium text-[#dae2fd]"
+            style={{
+              transform: `translate(${hoverInfo.screen.x + 14}px, ${Math.max(
+                hoverInfo.screen.y - 26,
+                8
+              )}px)`,
+            }}
+          >
+            {activeSnapEdge !== 0
+              ? t('editor.rulerSnapHint')
+              : `${hoverInfo.pdf.x.toFixed(1)}, ${hoverInfo.pdf.y.toFixed(1)} pt`}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

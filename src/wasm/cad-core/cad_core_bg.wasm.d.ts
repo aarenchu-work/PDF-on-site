@@ -1,0 +1,31 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const cad_core_version: () => [number, number];
+export const wasm_compute_fit_viewport: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasm_compute_one_point_alignment: (a: any, b: any) => [number, number, number];
+export const wasm_compute_two_point_alignment: (a: any, b: any, c: any, d: any, e: number) => [number, number, number];
+export const wasm_find_hit_stroke: (a: any, b: any, c: number) => [number, number, number, number];
+export const wasm_generate_revision_cloud: (a: any, b: any, c: number) => [number, number, number];
+export const wasm_measure_distance_mm: (a: any, b: any, c: number) => [number, number, number];
+export const wasm_pdf_to_screen: (a: any, b: any) => [number, number, number];
+export const wasm_preset_mm_per_pt: (a: number) => [number, number, number];
+export const wasm_project_onto_ruler_edge: (a: any, b: number, c: any) => [number, number, number];
+export const wasm_ruler_contains_point: (a: any, b: any, c: number) => [number, number, number];
+export const wasm_screen_to_pdf: (a: any, b: any) => [number, number, number];
+export const wasm_simplify_polyline_rdp: (a: any, b: number) => [number, number, number];
+export const wasm_snap_ortho_45: (a: any, b: any) => [number, number, number];
+export const wasm_snap_ruler_angle: (a: number, b: number) => [number, number, number];
+export const wasm_snap_to_ruler_edge: (a: any, b: any, c: number) => [number, number, number];
+export const wasm_solve_multi_point_calibration: (a: any) => [number, number, number];
+export const wasm_solve_two_point_calibration: (a: any) => [number, number, number];
+export const wasm_transform_points: (a: any, b: any) => [number, number, number];
+export const wasm_validate_version_dag: (a: any) => [number, number, number];
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_start: () => void;
