@@ -8,7 +8,6 @@ import {
   Layers,
   Clock,
   Ruler,
-  FileSpreadsheet,
   GitBranch,
   RotateCcw,
   Plus,
@@ -43,7 +42,7 @@ const MM_PER_PDF_PT = 25.4 / 72;
 const COUNT_COLORS = ['#007aff', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4'];
 const COUNT_SHAPES: CountMarkerShape[] = ['circle', 'square', 'triangle', 'cross'];
 
-export type DrawerTab = 'layers' | 'measure' | 'time' | 'pages' | 'versions';
+export type DrawerTab = 'layers' | 'measure' | 'time' | 'versions';
 
 interface SideDrawerProps {
   activeTab: DrawerTab;
@@ -80,9 +79,9 @@ interface SideDrawerProps {
   onTransferAnnotationLayer: (annotationId: string, targetLayerId: string) => void;
   onCopySelectedAnnotation: (annotation: AnnotationRecord) => void;
   onDeleteAnnotationById: (annotationId: string) => void;
-  pageCount: number;
+  temporaryMeasurements?: AnnotationRecord[];
+  onDeleteTemporaryMeasurement?: (id: string) => void;
   currentPage: number;
-  onSelectPage: (page: number) => void;
   versionNodes: VersionNodeRecord[];
   activeVersionNodeId: string;
   onCreateCheckpoint: (label: string) => void;
@@ -160,9 +159,9 @@ export function SideDrawer({
   onTransferAnnotationLayer,
   onCopySelectedAnnotation,
   onDeleteAnnotationById,
-  pageCount,
+  temporaryMeasurements = [],
+  onDeleteTemporaryMeasurement,
   currentPage,
-  onSelectPage,
   versionNodes,
   activeVersionNodeId,
   onCreateCheckpoint,
@@ -185,7 +184,6 @@ export function SideDrawer({
     { id: 'layers', label: t('editor.panelLayers'), icon: Layers },
     { id: 'measure', label: t('editor.panelMeasure'), icon: Ruler },
     { id: 'time', label: t('editor.panelTime'), icon: Clock },
-    { id: 'pages', label: t('editor.panelPages'), icon: FileSpreadsheet },
     { id: 'versions', label: t('editor.panelVersions'), icon: GitBranch },
   ];
 
@@ -236,10 +234,10 @@ export function SideDrawer({
   };
 
   return (
-    <aside className="liquid-glass-sheet absolute bottom-3.5 right-3.5 top-[72px] z-20 flex w-80 max-w-[calc(100vw-88px)] flex-col overflow-hidden rounded-[24px] text-[var(--on-surface)]">
+    <aside className="liquid-glass-sheet liquid-glass-drawer-apple absolute bottom-3.5 right-3.5 top-[72px] z-20 flex w-80 max-w-[calc(100vw-88px)] flex-col overflow-hidden rounded-[24px] text-[var(--on-surface)]">
       {/* Segmented Liquid Glass Tab Header */}
       <div className="border-b border-[var(--glass-divider)] p-2.5">
-        <div className="grid grid-cols-5 gap-1 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+        <div className="grid grid-cols-4 gap-1 rounded-2xl bg-[var(--glass-well-bg)] p-1">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -378,6 +376,7 @@ export function SideDrawer({
                           ) : (
                             <button
                               type="button"
+                              data-layer-title="true"
                               onClick={() => onSelectActiveLayer(layer.id)}
                               className="flex w-full items-center gap-1.5 text-left"
                             >
@@ -403,7 +402,14 @@ export function SideDrawer({
                                 : t('layers.scopePageOnly', { page: layer.scope })}
                             </span>
                             {isActive && (
-                              <span className="rounded-full border border-[var(--glass-divider)] bg-[var(--glass-well-bg)] px-2 py-0.5 font-medium text-[var(--on-surface)]">
+                              <span
+                                className="rounded-full border px-2 py-0.5 font-semibold"
+                                style={{
+                                  background: 'var(--drawer-badge-bg)',
+                                  borderColor: 'var(--drawer-badge-border)',
+                                  color: 'var(--drawer-badge-text)',
+                                }}
+                              >
                                 {t('layers.activeBadge')}
                               </span>
                             )}
@@ -616,6 +622,7 @@ export function SideDrawer({
                       <button
                         key={c}
                         type="button"
+                        data-swatch="true"
                         onClick={() => setNewGroupColor(c)}
                         className={`h-5 w-5 rounded-full border ${
                           newGroupColor === c
@@ -717,15 +724,29 @@ export function SideDrawer({
                 {t('measure.measurementsSection')}
               </h3>
 
-              {pageMeasurements.length === 0 ? (
+              {pageMeasurements.length === 0 && temporaryMeasurements.length === 0 ? (
                 <div className="liquid-glass-card rounded-2xl p-3 text-xs text-[var(--on-surface-muted)]">
                   {t('measure.noMeasurements')}
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {pageMeasurements.map((m, idx) => {
+                  {[
+                    ...temporaryMeasurements.map((m, idx) => ({
+                      item: m,
+                      idx,
+                      isTemp: true,
+                      onDelete: onDeleteTemporaryMeasurement,
+                    })),
+                    ...pageMeasurements.map((m, idx) => ({
+                      item: m,
+                      idx,
+                      isTemp: false,
+                      onDelete: onDeleteAnnotationById,
+                    })),
+                  ].map(({ item: m, idx, isTemp, onDelete }) => {
                     const mmPerPt = calibration ? calibration.mmPerPdfPoint : MM_PER_PDF_PT;
-                    const unit = m.measureUnitOverride ?? (calibration ? calibration.displayUnit : 'mm');
+                    const unit =
+                      m.measureUnitOverride ?? (calibration ? calibration.displayUnit : 'mm');
                     const distMm = measureDistanceMm(m.points[0], m.points[1], mmPerPt);
                     const formatted = calibration
                       ? formatLengthFromMm(distMm, unit)
@@ -741,6 +762,11 @@ export function SideDrawer({
                             className="h-2.5 w-2.5 rounded-full"
                             style={{ backgroundColor: m.color }}
                           />
+                          {isTemp && (
+                            <span className="rounded bg-[var(--primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
+                              {t('editor.measureTemporary')}
+                            </span>
+                          )}
                           <span className="tabular-nums text-[var(--on-surface-muted)]">
                             #{idx + 1}
                           </span>
@@ -748,13 +774,15 @@ export function SideDrawer({
                             {formatted}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteAnnotationById(m.id)}
-                          className="text-[var(--error)] hover:opacity-80"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {onDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDelete(m.id)}
+                            className="text-[var(--error)] hover:opacity-80"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -998,28 +1026,6 @@ export function SideDrawer({
                 })}
               </div>
             )}
-          </div>
-        )}
-
-        {activeTab === 'pages' && (
-          <div className="space-y-2">
-            {Array.from({ length: pageCount }, (_, i) => i + 1).map((page) => {
-              const active = page === currentPage;
-              return (
-                <button
-                  key={page}
-                  type="button"
-                  onClick={() => onSelectPage(page)}
-                  className={`tabular-nums flex h-11 w-full items-center justify-between rounded-xl px-3.5 text-sm font-medium ${
-                    active ? 'liquid-glass-btn-active' : 'liquid-glass-card hover:bg-[var(--glass-btn-hover)]'
-                  }`}
-                >
-                  <span>
-                    {t('editor.pageOf', { current: page, total: pageCount })}
-                  </span>
-                </button>
-              );
-            })}
           </div>
         )}
 

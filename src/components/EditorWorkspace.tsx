@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, ComponentType } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useTranslation } from 'react-i18next';
 import {
@@ -45,6 +45,7 @@ import type {
   Language,
   LayerRecord,
   LengthUnit,
+  MeasureMode,
   OcgLayerInfo,
   PageConfigRecord,
   ProjectRecord,
@@ -91,13 +92,21 @@ import {
   solveTwoPointCalibration,
 } from '../wasm/cadCoreBridge';
 import { createTimestampMeta } from '../utils/timeUtils';
-import { applyHistoryRedo, applyHistoryUndo, type HistoryCommand } from '../state/history';
+import {
+  applyHistoryRedo,
+  applyHistoryUndo,
+  applyPathEraseSplit,
+  applyWholeObjectErase,
+  type HistoryCommand,
+} from '../state/history';
+import { resolveOrPlanToolLayer } from '../state/layerSelection';
 import { getAnnotationClipboard, setAnnotationClipboard } from '../state/clipboard';
 import { PdfCanvasViewport, type AlignPickSession } from './PdfCanvasViewport';
 import { SideDrawer, type DrawerTab } from './SideDrawer';
 import { CalibrationModal, type CalibrationPickingSession } from './CalibrationModal';
 import { SaveAsModal } from './SaveAsModal';
 import { CopyLayerModal } from './CopyLayerModal';
+import { AutoCadMeasureIcon } from './AutoCadMeasureIcon';
 
 const PRESET_COLORS = ['#2665fd', '#ef4444', '#facc15', '#22c55e', '#f8fafc', '#0f172a'];
 const PRESET_WIDTHS = [1.5, 3, 5, 8];
@@ -137,9 +146,15 @@ export function EditorWorkspace({
   });
 
   const [customLayers, setCustomLayers] = useState<LayerRecord[]>([]);
+  const customLayersRef = useRef<LayerRecord[]>(customLayers);
+  customLayersRef.current = customLayers;
   const [activeLayerId, setActiveLayerId] = useState<string>('');
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
+  const annotationsRef = useRef<AnnotationRecord[]>(annotations);
+  annotationsRef.current = annotations;
   const [allProjectAnnotations, setAllProjectAnnotations] = useState<AnnotationRecord[]>([]);
+  const allProjectAnnotationsRef = useRef<AnnotationRecord[]>(allProjectAnnotations);
+  allProjectAnnotationsRef.current = allProjectAnnotations;
   const [countGroups, setCountGroups] = useState<CountGroupRecord[]>([]);
   const [activeCountGroupId, setActiveCountGroupId] = useState<string>('');
 
@@ -156,6 +171,8 @@ export function EditorWorkspace({
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('pen');
   const [eraserMode, setEraserMode] = useState<EraserMode>('object');
+  const [measureMode, setMeasureMode] = useState<MeasureMode>('temporary');
+  const [tempMeasurements, setTempMeasurements] = useState<AnnotationRecord[]>([]);
   const [strokeColor, setStrokeColor] = useState<string>('#2665fd');
   const [strokeWidthPt, setStrokeWidthPt] = useState<number>(3);
 
@@ -258,6 +275,17 @@ export function EditorWorkspace({
     };
   }, [project.id, pdfReloadToken, refreshProjectMeta]);
 
+  // Temporary measurements are visible only while Measure tool stays active on the current page
+  useEffect(() => {
+    if (activeTool !== 'measure') {
+      setTempMeasurements([]);
+    }
+  }, [activeTool]);
+
+  useEffect(() => {
+    setTempMeasurements([]);
+  }, [project.id, currentPage]);
+
   // Load page config & page annotations on page switch
   useEffect(() => {
     let cancelled = false;
@@ -278,6 +306,49 @@ export function EditorWorkspace({
       cancelled = true;
     };
   }, [project.id, currentPage]);
+
+  // Auto-select or auto-create a dedicated layer for Count and Permanent Measurement tools
+  const ensureDedicatedToolLayer = useCallback(
+    (toolKind: 'measurement' | 'count') => {
+      const layers = customLayersRef.current;
+      const resolution = resolveOrPlanToolLayer({
+        toolKind,
+        layers,
+        pageAnnotations: annotationsRef.current,
+        allProjectAnnotations: allProjectAnnotationsRef.current,
+        currentPage,
+        projectId: project.id,
+        lang: currentLang,
+      });
+      if (!resolution) return;
+
+      if (resolution.kind === 'existing') {
+        setActiveLayerId(resolution.layerId);
+        return;
+      }
+
+      const newLayer = resolution.layer;
+      customLayersRef.current = [...layers, newLayer];
+      setCustomLayers((prev) =>
+        prev.some((l) => l.name === newLayer.name && l.scope === newLayer.scope)
+          ? prev
+          : [...prev, newLayer]
+      );
+      setActiveLayerId(newLayer.id);
+      void saveLayer(newLayer);
+    },
+    [currentLang, currentPage, project.id]
+  );
+
+  // Ensure dedicated layer whenever Count or Permanent Measurement mode becomes active
+  useEffect(() => {
+    if (customLayers.length === 0) return;
+    if (activeTool === 'count') {
+      ensureDedicatedToolLayer('count');
+    } else if (activeTool === 'measure' && measureMode === 'permanent') {
+      ensureDedicatedToolLayer('measurement');
+    }
+  }, [activeTool, customLayers.length, ensureDedicatedToolLayer, measureMode]);
 
   // Ensure default Count Group exists when selecting count tool
   useEffect(() => {
@@ -762,9 +833,28 @@ export function EditorWorkspace({
       countNumber?: number;
       overrideColor?: string;
     }) => {
+      const ts = createTimestampMeta(timeFilter.newAnnotationPeriodOverride);
+
+      if (params.kind === 'measurement' && measureMode === 'temporary') {
+        const tempItem: AnnotationRecord = {
+          id: crypto.randomUUID(),
+          projectId: project.id,
+          pageNumber: currentPage,
+          layerId: activeLayer?.id ?? '__temporary__',
+          kind: 'measurement',
+          points: params.points,
+          color: params.overrideColor ?? strokeColor,
+          strokeWidthPt: Math.max(strokeWidthPt, 1.8),
+          opacity: 1,
+          isStraightRulerLine: params.isStraightRulerLine,
+          ...ts,
+        };
+        setTempMeasurements((prev) => [...prev, tempItem]);
+        return;
+      }
+
       if (!activeLayer || !activeLayer.visible || activeLayer.locked) return;
 
-      const ts = createTimestampMeta(timeFilter.newAnnotationPeriodOverride);
       const item: AnnotationRecord = {
         id: crypto.randomUUID(),
         projectId: project.id,
@@ -809,6 +899,7 @@ export function EditorWorkspace({
     [
       activeLayer,
       currentPage,
+      measureMode,
       project.id,
       strokeColor,
       strokeWidthPt,
@@ -830,46 +921,42 @@ export function EditorWorkspace({
     );
   }, []);
 
-  const handleEraseHit = useCallback(
-    (annotationId: string) => {
-      const target = annotations.find((a) => a.id === annotationId);
-      if (!target) return;
-      setAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
-      setAllProjectAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
-      setUndoStack((prev) => [...prev, { type: 'delete', annotation: target }]);
-      setRedoStack([]);
-      if (selectedAnnotationId === annotationId) setSelectedAnnotationId(null);
-      void deleteAnnotation(annotationId);
-    },
-    [annotations, selectedAnnotationId]
-  );
+  const handleEraseHit = useCallback((annotationId: string) => {
+    const res = applyWholeObjectErase(annotationsRef.current, annotationId);
+    if (!res) return;
+    annotationsRef.current = res.next;
+    setAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
+    setAllProjectAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
+    setUndoStack((prev) => [...prev, { type: 'delete', annotation: res.removed }]);
+    setRedoStack([]);
+    setSelectedAnnotationId((prev) => (prev === annotationId ? null : prev));
+    void deleteAnnotation(annotationId);
+  }, []);
 
   const handleErasePathSplit = useCallback(
     (removedId: string, survivingPolylines: Vec2[][]) => {
-      const target = annotations.find((a) => a.id === removedId);
-      if (!target) return;
-
-      const added: AnnotationRecord[] = survivingPolylines
-        .filter((pts) => pts.length >= 2)
-        .map((pts) => ({
-          ...target,
-          id: crypto.randomUUID(),
-          points: pts,
-        }));
+      const res = applyPathEraseSplit(
+        annotationsRef.current,
+        removedId,
+        survivingPolylines
+      );
+      if (!res) return;
+      const { removed, added, next } = res;
+      annotationsRef.current = next;
 
       setAnnotations((prev) => [...prev.filter((a) => a.id !== removedId), ...added]);
       setAllProjectAnnotations((prev) => [
         ...prev.filter((a) => a.id !== removedId),
         ...added,
       ]);
-      setUndoStack((prev) => [...prev, { type: 'replace', removed: target, added }]);
+      setUndoStack((prev) => [...prev, { type: 'replace', removed, added }]);
       setRedoStack([]);
-      if (selectedAnnotationId === removedId) setSelectedAnnotationId(null);
+      setSelectedAnnotationId((prev) => (prev === removedId ? null : prev));
 
       void deleteAnnotation(removedId);
       if (added.length > 0) void saveAnnotationsBulk(added);
     },
-    [annotations, selectedAnnotationId]
+    []
   );
 
   const handleUpdateAnnotationPeriod = useCallback(
@@ -1161,13 +1248,17 @@ export function EditorWorkspace({
     [currentPage, project.id, refreshProjectMeta, t]
   );
 
-  const toolButtons: { id: ActiveTool; icon: typeof Hand; title: string }[] = [
+  const toolButtons: {
+    id: ActiveTool;
+    icon: ComponentType<{ className?: string }>;
+    title: string;
+  }[] = [
     { id: 'pan', icon: Hand, title: t('editor.toolPan') },
     { id: 'pen', icon: PenTool, title: t('editor.toolPen') },
     { id: 'highlighter', icon: Highlighter, title: t('editor.toolHighlighter') },
     { id: 'eraser', icon: Eraser, title: t('editor.toolEraser') },
     { id: 'select', icon: MousePointer2, title: t('editor.toolSelect') },
-    { id: 'measure', icon: Crosshair, title: t('editor.toolMeasure') },
+    { id: 'measure', icon: AutoCadMeasureIcon, title: t('editor.toolMeasure') },
     { id: 'count', icon: Hash, title: t('editor.toolCount') },
     { id: 'text', icon: Type, title: t('editor.toolText') },
     { id: 'arrow', icon: ArrowUpRight, title: t('editor.toolArrow') },
@@ -1195,6 +1286,8 @@ export function EditorWorkspace({
             orthoSnapEnabled={orthoSnapEnabled}
             activeTool={activeTool}
             eraserMode={eraserMode}
+            measureMode={measureMode}
+            temporaryMeasurements={activeTool === 'measure' ? tempMeasurements : []}
             strokeColor={strokeColor}
             strokeWidthPt={strokeWidthPt}
             layers={customLayers}
@@ -1272,8 +1365,12 @@ export function EditorWorkspace({
               {project.name}
             </div>
             <div className="truncate text-[10px] text-[var(--on-surface-muted)]">
-              {activeLayer ? activeLayer.name : ''} ·{' '}
-              {fingerDrawMode ? t('editor.fingerHint') : t('editor.pencilHint')}
+              {activeTool === 'measure' && measureMode === 'temporary'
+                ? t('editor.measureTemporary')
+                : activeLayer
+                  ? activeLayer.name
+                  : ''}{' '}
+              · {fingerDrawMode ? t('editor.fingerHint') : t('editor.pencilHint')}
             </div>
           </div>
         </div>
@@ -1530,6 +1627,47 @@ export function EditorWorkspace({
         </div>
       </div>
 
+      {/* Measure Mode Floating Sub-bar */}
+      {activeTool === 'measure' && !calibPick && !alignPick && (
+        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
+          <button
+            type="button"
+            title={t('editor.measureTempHint')}
+            onClick={() => setMeasureMode('temporary')}
+            className={`h-7 rounded-full px-3 text-xs font-medium ${
+              measureMode === 'temporary'
+                ? 'liquid-glass-btn-active'
+                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+            }`}
+          >
+            {t('editor.measureTemporary')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMeasureMode('permanent');
+              ensureDedicatedToolLayer('measurement');
+            }}
+            className={`h-7 rounded-full px-3 text-xs font-medium ${
+              measureMode === 'permanent'
+                ? 'liquid-glass-btn-active'
+                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+            }`}
+          >
+            {t('editor.measurePermanent')}
+          </button>
+          {tempMeasurements.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setTempMeasurements([])}
+              className="h-7 rounded-full px-2.5 text-xs font-medium text-[var(--error)] hover:bg-[var(--glass-btn-hover)]"
+            >
+              {t('editor.measureClearTemp', { count: tempMeasurements.length })}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Eraser Mode Floating Sub-bar */}
       {activeTool === 'eraser' && !calibPick && !alignPick && (
         <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
@@ -1674,9 +1812,11 @@ export function EditorWorkspace({
           onTransferAnnotationLayer={handleTransferAnnotationLayer}
           onCopySelectedAnnotation={handleCopySelectedAnnotation}
           onDeleteAnnotationById={handleEraseHit}
-          pageCount={project.pageCount}
+          temporaryMeasurements={activeTool === 'measure' ? tempMeasurements : []}
+          onDeleteTemporaryMeasurement={(id) =>
+            setTempMeasurements((prev) => prev.filter((m) => m.id !== id))
+          }
           currentPage={currentPage}
-          onSelectPage={goToPage}
           versionNodes={versionNodes}
           activeVersionNodeId={project.activeVersionNodeId}
           onCreateCheckpoint={(lbl) => void handleCreateCheckpoint(lbl)}

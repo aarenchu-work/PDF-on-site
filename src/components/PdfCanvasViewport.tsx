@@ -14,6 +14,7 @@ import type {
   EraserMode,
   LayerRecord,
   LengthUnit,
+  MeasureMode,
   TimeHighlightFilter,
   Vec2,
   ViewportState,
@@ -67,6 +68,8 @@ interface PdfCanvasViewportProps {
   orthoSnapEnabled: boolean;
   activeTool: ActiveTool;
   eraserMode: EraserMode;
+  measureMode: MeasureMode;
+  temporaryMeasurements: AnnotationRecord[];
   strokeColor: string;
   strokeWidthPt: number;
   layers: LayerRecord[];
@@ -139,6 +142,8 @@ export function PdfCanvasViewport({
   orthoSnapEnabled,
   activeTool,
   eraserMode,
+  measureMode,
+  temporaryMeasurements,
   strokeColor,
   strokeWidthPt,
   layers,
@@ -442,6 +447,22 @@ export function PdfCanvasViewport({
       }
     }
 
+    if (activeTool === 'measure' && temporaryMeasurements.length > 0) {
+      for (const tempAnn of temporaryMeasurements) {
+        ctx.save();
+        drawAnnotationItem(
+          ctx,
+          tempAnn,
+          viewport.zoom,
+          calibration,
+          countGroupsMap,
+          false,
+          false
+        );
+        ctx.restore();
+      }
+    }
+
     if (draftShape && draftShape.points.length > 0) {
       const layerAlpha = layerMap.get(activeLayer?.id ?? '')?.opacity ?? 1;
       const synthetic: AnnotationRecord = {
@@ -555,6 +576,7 @@ export function PdfCanvasViewport({
     ctx.restore();
   }, [
     activeLayer?.id,
+    activeTool,
     alignPick,
     annotations,
     calibration,
@@ -569,6 +591,7 @@ export function PdfCanvasViewport({
     selectedAnnotationId,
     strokeColor,
     strokeWidthPt,
+    temporaryMeasurements,
     timeFilter,
     viewport,
   ]);
@@ -683,6 +706,7 @@ export function PdfCanvasViewport({
         );
 
         for (const ann of editablePaths) {
+          if (erasedInDragRef.current.has(ann.id)) continue;
           const hit = findHitStroke(
             [
               {
@@ -696,6 +720,7 @@ export function PdfCanvasViewport({
             radiusPt
           );
           if (hit) {
+            erasedInDragRef.current.add(ann.id);
             const parts = erasePolylinePath(ann.points, pdfPt, radiusPt);
             onErasePathSplit(ann.id, parts);
           }
@@ -703,9 +728,11 @@ export function PdfCanvasViewport({
         return;
       }
 
-      const candidates = buildHitCandidates();
+      const candidates = buildHitCandidates().filter(
+        (c) => !erasedInDragRef.current.has(c.id)
+      );
       const hitId = findHitStroke(candidates, pdfPt, radiusPt);
-      if (hitId && !erasedInDragRef.current.has(hitId)) {
+      if (hitId) {
         erasedInDragRef.current.add(hitId);
         onEraseHit(hitId);
       }
@@ -794,7 +821,7 @@ export function PdfCanvasViewport({
       }
 
       if (activeTool === 'measure') {
-        if (!checkEditableLayer()) return;
+        if (measureMode === 'permanent' && !checkEditableLayer()) return;
         if (pendingMeasureStart) {
           const endPt = orthoSnapEnabled ? snapOrtho45(pendingMeasureStart, pdfPt) : pdfPt;
           if (Math.hypot(endPt.x - pendingMeasureStart.x, endPt.y - pendingMeasureStart.y) >= 1) {
@@ -873,6 +900,7 @@ export function PdfCanvasViewport({
       calibrationPick,
       checkEditableLayer,
       getRulerSpec,
+      measureMode,
       onAlignPointTap,
       onCalibrationPointTap,
       onCreateAnnotation,

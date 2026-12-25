@@ -131,6 +131,8 @@ export type ActiveTool =
 
 export type EraserMode = 'object' | 'path';
 
+export type MeasureMode = 'temporary' | 'permanent';
+
 export interface AnnotationTimestampMeta {
   createdAt: string;
   dateKey: string; // YYYY-MM-DD (local date)

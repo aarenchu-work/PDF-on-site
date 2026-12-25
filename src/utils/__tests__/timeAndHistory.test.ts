@@ -4,9 +4,16 @@ import {
   evaluateAnnotationTimeVisual,
   summarizeAnnotationTimes,
 } from '../../utils/timeUtils';
-import { applyHistoryRedo, applyHistoryUndo } from '../../state/history';
+import {
+  applyHistoryRedo,
+  applyHistoryUndo,
+  applyPathEraseSplit,
+  applyWholeObjectErase,
+} from '../../state/history';
+import { findHitStroke } from '../../wasm/cadCoreBridge';
 import { parsePageRangeInput } from '../../utils/pageRanges';
-import type { AnnotationRecord, TimeHighlightFilter } from '../../types/models';
+import { resolveOrPlanToolLayer } from '../../state/layerSelection';
+import type { AnnotationRecord, LayerRecord, TimeHighlightFilter } from '../../types/models';
 
 function makeAnn(overrides: Partial<AnnotationRecord>): AnnotationRecord {
   return {
@@ -111,5 +118,138 @@ describe('command history undo/redo', () => {
     expect(parsePageRangeInput('1-4', 6)).toEqual([1, 2, 3, 4]);
     expect(parsePageRangeInput('1, 3, 5-8', 6)).toEqual([1, 3, 5, 6]);
     expect(parsePageRangeInput('all', 3)).toEqual([1, 2, 3]);
+  });
+
+  it('prevents duplicate segments on rapid path-eraser splits and allows whole-object erase on remaining parts', () => {
+    const original = makeAnn({
+      id: 'line-1',
+      isStraightRulerLine: true,
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+      ],
+    });
+    const splitParts = [
+      [
+        { x: 0, y: 0 },
+        { x: 90, y: 0 },
+      ],
+      [
+        { x: 110, y: 0 },
+        { x: 200, y: 0 },
+      ],
+    ];
+
+    let seq = 0;
+    const firstSplit = applyPathEraseSplit([original], 'line-1', splitParts, () => `seg-${++seq}`);
+    expect(firstSplit).not.toBeNull();
+    expect(firstSplit!.added).toHaveLength(2);
+    expect(firstSplit!.next).toHaveLength(2);
+
+    // Rapid duplicate pointermove on the same removedId before React commits must be ignored
+    const duplicateSplit = applyPathEraseSplit(
+      firstSplit!.next,
+      'line-1',
+      splitParts,
+      () => `seg-${++seq}`
+    );
+    expect(duplicateSplit).toBeNull();
+
+    // Whole-object hit testing and erasing on both surviving segments must remove them cleanly
+    const candidates = firstSplit!.next.map((a) => ({
+      id: a.id,
+      points: a.points,
+      halfStrokePt: a.strokeWidthPt * 0.5,
+    }));
+    const leftHit = findHitStroke(candidates, { x: 40, y: 0 }, 10);
+    expect(leftHit).toBe('seg-1');
+    const afterLeftErase = applyWholeObjectErase(firstSplit!.next, leftHit!);
+    expect(afterLeftErase).not.toBeNull();
+    expect(afterLeftErase!.next.map((a) => a.id)).toEqual(['seg-2']);
+
+    // Duplicate whole-object erase on already deleted ID is a no-op
+    expect(applyWholeObjectErase(afterLeftErase!.next, leftHit!)).toBeNull();
+
+    const rightHit = findHitStroke(
+      afterLeftErase!.next.map((a) => ({
+        id: a.id,
+        points: a.points,
+        halfStrokePt: a.strokeWidthPt * 0.5,
+      })),
+      { x: 160, y: 0 },
+      10
+    );
+    expect(rightHit).toBe('seg-2');
+    const afterRightErase = applyWholeObjectErase(afterLeftErase!.next, rightHit!);
+    expect(afterRightErase!.next).toHaveLength(0);
+  });
+
+  it('creates dedicated layers for measurement/count and reuses existing layers containing them', () => {
+    const baseLayer: LayerRecord = {
+      id: 'layer-default',
+      projectId: 'p1',
+      name: '現場標註',
+      scope: 'document',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      order: 0,
+      createdAt: '2026-12-22T09:00:00.000Z',
+    };
+
+    const createMeasure = resolveOrPlanToolLayer({
+      toolKind: 'measurement',
+      layers: [baseLayer],
+      pageAnnotations: [],
+      allProjectAnnotations: [],
+      currentPage: 1,
+      projectId: 'p1',
+      lang: 'zh-TW',
+      createId: () => 'layer-measure',
+    });
+    expect(createMeasure).toMatchObject({
+      kind: 'create',
+      layer: { id: 'layer-measure', name: '測量標註' },
+    });
+
+    const createCount = resolveOrPlanToolLayer({
+      toolKind: 'count',
+      layers: [baseLayer],
+      pageAnnotations: [],
+      allProjectAnnotations: [],
+      currentPage: 1,
+      projectId: 'p1',
+      lang: 'zh-TW',
+      createId: () => 'layer-count',
+    });
+    expect(createCount).toMatchObject({
+      kind: 'create',
+      layer: { id: 'layer-count', name: '點數統計' },
+    });
+
+    const customLayer: LayerRecord = { ...baseLayer, id: 'layer-elec', name: '機電點數', order: 1 };
+    const existingCountAnn = makeAnn({ id: 'c1', layerId: 'layer-elec', kind: 'count' });
+    const reuseByContent = resolveOrPlanToolLayer({
+      toolKind: 'count',
+      layers: [baseLayer, customLayer],
+      pageAnnotations: [existingCountAnn],
+      allProjectAnnotations: [existingCountAnn],
+      currentPage: 1,
+      projectId: 'p1',
+      lang: 'zh-TW',
+    });
+    expect(reuseByContent).toEqual({ kind: 'existing', layerId: 'layer-elec' });
+
+    if (createMeasure?.kind !== 'create') throw new Error('expected create');
+    const reuseEmptyDedicated = resolveOrPlanToolLayer({
+      toolKind: 'measurement',
+      layers: [baseLayer, createMeasure.layer],
+      pageAnnotations: [],
+      allProjectAnnotations: [],
+      currentPage: 1,
+      projectId: 'p1',
+      lang: 'zh-TW',
+    });
+    expect(reuseEmptyDedicated).toEqual({ kind: 'existing', layerId: 'layer-measure' });
   });
 });
