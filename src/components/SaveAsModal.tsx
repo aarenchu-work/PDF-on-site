@@ -47,70 +47,75 @@ export function SaveAsModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd]">
-        <div className="flex items-center justify-between border-b border-[#475569]/70 px-4 py-3">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+      style={{ backgroundColor: 'var(--glass-modal-backdrop)' }}
+    >
+      <div className="liquid-glass-sheet flex w-full max-w-lg flex-col overflow-hidden rounded-[26px] text-[var(--on-surface)]">
+        <div className="flex items-center justify-between border-b border-[var(--glass-divider)] px-5 py-3.5">
           <h2 className="text-base font-semibold">{t('saveAs.title')}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326]"
+            className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 border-b border-[#475569]/60 p-3">
-          <button
-            type="button"
-            onClick={() => setTab('pdf')}
-            className={`flex h-9 items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium ${
-              tab === 'pdf'
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#0b1326] text-[#dae2fd]'
-            }`}
-          >
-            <FileOutput className="h-3.5 w-3.5" />
-            {t('saveAs.tabPdf')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('workspace')}
-            className={`flex h-9 items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium ${
-              tab === 'workspace'
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#0b1326] text-[#dae2fd]'
-            }`}
-          >
-            <Copy className="h-3.5 w-3.5" />
-            {t('saveAs.tabWorkspace')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('package')}
-            className={`flex h-9 items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium ${
-              tab === 'package'
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#0b1326] text-[#dae2fd]'
-            }`}
-          >
-            <Archive className="h-3.5 w-3.5" />
-            {t('saveAs.tabPackage')}
-          </button>
+        <div className="border-b border-[var(--glass-divider)] px-4 py-2.5">
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+            <button
+              type="button"
+              onClick={() => setTab('pdf')}
+              className={`flex h-8 items-center justify-center gap-1.5 rounded-xl text-xs font-medium ${
+                tab === 'pdf'
+                  ? 'liquid-glass-btn-active'
+                  : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)]'
+              }`}
+            >
+              <FileOutput className="h-3.5 w-3.5" />
+              {t('saveAs.tabPdf')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('workspace')}
+              className={`flex h-8 items-center justify-center gap-1.5 rounded-xl text-xs font-medium ${
+                tab === 'workspace'
+                  ? 'liquid-glass-btn-active'
+                  : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)]'
+              }`}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {t('saveAs.tabWorkspace')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('package')}
+              className={`flex h-8 items-center justify-center gap-1.5 rounded-xl text-xs font-medium ${
+                tab === 'package'
+                  ? 'liquid-glass-btn-active'
+                  : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)]'
+              }`}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {t('saveAs.tabPackage')}
+            </button>
+          </div>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="space-y-4 p-5">
           {tab === 'pdf' && (
             <>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#93a3c8]">
+                <label className="text-xs font-medium text-[var(--on-surface-muted)]">
                   {t('saveAs.fileName')}
                 </label>
                 <input
                   type="text"
                   value={pdfFileName}
                   onChange={(e) => setPdfFileName(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-sm text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input h-9 w-full rounded-xl px-3 text-sm"
                 />
               </div>
 
@@ -118,10 +123,8 @@ export function SaveAsModal({
                 <button
                   type="button"
                   onClick={() => setPageScope('all')}
-                  className={`h-9 rounded-[8px] border text-xs font-medium ${
-                    pageScope === 'all'
-                      ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                      : 'border-[#475569] bg-[#0b1326] text-[#dae2fd]'
+                  className={`h-9 rounded-full text-xs font-medium ${
+                    pageScope === 'all' ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
                   }`}
                 >
                   {t('saveAs.allPages', { count: pageCount })}
@@ -129,36 +132,36 @@ export function SaveAsModal({
                 <button
                   type="button"
                   onClick={() => setPageScope('current')}
-                  className={`h-9 rounded-[8px] border text-xs font-medium ${
-                    pageScope === 'current'
-                      ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                      : 'border-[#475569] bg-[#0b1326] text-[#dae2fd]'
+                  className={`h-9 rounded-full text-xs font-medium ${
+                    pageScope === 'current' ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
                   }`}
                 >
                   {t('saveAs.currentPage', { page: currentPage })}
                 </button>
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 py-2.5 text-xs">
+              <label className="liquid-glass-card flex cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs">
                 <span>{t('saveAs.visibleOnly')}</span>
                 <input
                   type="checkbox"
                   checked={visibleLayersOnly}
                   onChange={(e) => setVisibleLayersOnly(e.target.checked)}
-                  className="h-4 w-4 accent-[#2665fd]"
+                  className="h-4 w-4 accent-[var(--primary)]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 py-2.5 text-xs">
+              <label className="liquid-glass-card flex cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs">
                 <div>
                   <div>{t('saveAs.bakeOcg')}</div>
-                  <div className="text-[11px] text-[#93a3c8]">{t('saveAs.bakeOcgHint')}</div>
+                  <div className="text-[11px] text-[var(--on-surface-muted)]">
+                    {t('saveAs.bakeOcgHint')}
+                  </div>
                 </div>
                 <input
                   type="checkbox"
                   checked={bakeOcg}
                   onChange={(e) => setBakeOcg(e.target.checked)}
-                  className="h-4 w-4 shrink-0 accent-[#2665fd]"
+                  className="h-4 w-4 shrink-0 accent-[var(--primary)]"
                 />
               </label>
 
@@ -166,7 +169,7 @@ export function SaveAsModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-9 rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-xs"
+                  className="liquid-glass-btn h-9 rounded-full px-4 text-xs font-medium"
                 >
                   {t('common.cancel')}
                 </button>
@@ -183,7 +186,7 @@ export function SaveAsModal({
                       bakeOcgVisibility: bakeOcg,
                     })
                   }
-                  className="h-9 rounded-[8px] bg-[#2665fd] px-4 text-xs font-medium text-white disabled:opacity-50"
+                  className="liquid-glass-cta h-9 rounded-full px-5 text-xs font-semibold disabled:opacity-45"
                 >
                   {busy ? t('saveAs.exporting') : t('saveAs.exportPdfBtn')}
                 </button>
@@ -194,24 +197,24 @@ export function SaveAsModal({
           {tab === 'workspace' && (
             <>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#93a3c8]">
+                <label className="text-xs font-medium text-[var(--on-surface-muted)]">
                   {t('saveAs.newProjectName')}
                 </label>
                 <input
                   type="text"
                   value={workspaceName}
                   onChange={(e) => setWorkspaceName(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-sm text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input h-9 w-full rounded-xl px-3 text-sm"
                 />
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 py-2.5 text-xs">
+              <label className="liquid-glass-card flex cursor-pointer items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs">
                 <span>{t('saveAs.keepHistory')}</span>
                 <input
                   type="checkbox"
                   checked={keepHistory}
                   onChange={(e) => setKeepHistory(e.target.checked)}
-                  className="h-4 w-4 accent-[#2665fd]"
+                  className="h-4 w-4 accent-[var(--primary)]"
                 />
               </label>
 
@@ -219,7 +222,7 @@ export function SaveAsModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-9 rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-xs"
+                  className="liquid-glass-btn h-9 rounded-full px-4 text-xs font-medium"
                 >
                   {t('common.cancel')}
                 </button>
@@ -227,7 +230,7 @@ export function SaveAsModal({
                   type="button"
                   disabled={busy || !workspaceName.trim()}
                   onClick={() => onSaveAsWorkspaceProject(workspaceName.trim(), keepHistory)}
-                  className="h-9 rounded-[8px] bg-[#2665fd] px-4 text-xs font-medium text-white disabled:opacity-50"
+                  className="liquid-glass-cta h-9 rounded-full px-5 text-xs font-semibold disabled:opacity-45"
                 >
                   {t('saveAs.createCopyBtn')}
                 </button>
@@ -237,16 +240,16 @@ export function SaveAsModal({
 
           {tab === 'package' && (
             <>
-              <p className="text-xs text-[#93a3c8]">{t('saveAs.packageDesc')}</p>
+              <p className="text-xs text-[var(--on-surface-muted)]">{t('saveAs.packageDesc')}</p>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#93a3c8]">
+                <label className="text-xs font-medium text-[var(--on-surface-muted)]">
                   {t('saveAs.fileName')}
                 </label>
                 <input
                   type="text"
                   value={pkgFileName}
                   onChange={(e) => setPkgFileName(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-sm text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input h-9 w-full rounded-xl px-3 text-sm"
                 />
               </div>
 
@@ -254,7 +257,7 @@ export function SaveAsModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-9 rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-xs"
+                  className="liquid-glass-btn h-9 rounded-full px-4 text-xs font-medium"
                 >
                   {t('common.cancel')}
                 </button>
@@ -268,7 +271,7 @@ export function SaveAsModal({
                         : `${pkgFileName.trim()}.ipdfproj`
                     )
                   }
-                  className="h-9 rounded-[8px] bg-[#2665fd] px-4 text-xs font-medium text-white disabled:opacity-50"
+                  className="liquid-glass-cta h-9 rounded-full px-5 text-xs font-semibold disabled:opacity-45"
                 >
                   {t('saveAs.exportPackageBtn')}
                 </button>

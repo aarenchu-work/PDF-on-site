@@ -40,7 +40,7 @@ import {
 } from '../wasm/cadCoreBridge';
 
 const MM_PER_PDF_PT = 25.4 / 72;
-const COUNT_COLORS = ['#2665fd', '#22c55e', '#facc15', '#ef4444', '#a855f7', '#06b6d4'];
+const COUNT_COLORS = ['#007aff', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4'];
 const COUNT_SHAPES: CountMarkerShape[] = ['circle', 'square', 'triangle', 'cross'];
 
 export type DrawerTab = 'layers' | 'measure' | 'time' | 'pages' | 'versions';
@@ -236,28 +236,30 @@ export function SideDrawer({
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-[#475569]/70 bg-[#111c36] text-[#dae2fd]">
-      {/* Tab Header */}
-      <div className="grid grid-cols-5 gap-1 border-b border-[#475569]/60 p-2">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onTabChange(tab.id)}
-              className={`flex h-9 flex-col items-center justify-center rounded-[8px] border text-[10px] font-medium transition-colors ${
-                active
-                  ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                  : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{tab.label}</span>
-            </button>
-          );
-        })}
+    <aside className="liquid-glass-sheet absolute bottom-3.5 right-3.5 top-[72px] z-20 flex w-80 max-w-[calc(100vw-88px)] flex-col overflow-hidden rounded-[24px] text-[var(--on-surface)]">
+      {/* Segmented Liquid Glass Tab Header */}
+      <div className="border-b border-[var(--glass-divider)] p-2.5">
+        <div className="grid grid-cols-5 gap-1 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange(tab.id)}
+                className={`flex h-9 flex-col items-center justify-center rounded-xl text-[10px] font-medium transition-all ${
+                  active
+                    ? 'liquid-glass-btn-active'
+                    : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)] hover:text-[var(--on-surface)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Body */}
@@ -267,19 +269,19 @@ export function SideDrawer({
             <button
               type="button"
               onClick={onOpenCopyLayerModal}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] border border-[#2665fd] bg-[#2665fd]/15 text-xs font-medium text-[#dae2fd] hover:bg-[#2665fd]/25"
+              className="liquid-glass-btn flex h-9 w-full items-center justify-center gap-1.5 rounded-full text-xs font-medium"
             >
-              <ArrowRightLeft className="h-3.5 w-3.5 text-[#2665fd]" />
+              <ArrowRightLeft className="h-3.5 w-3.5 text-[var(--accent-text)]" />
               {t('layers.copyLayersBtn')}
             </button>
 
             {/* Custom Markup Layers CRUD */}
             <section className="space-y-2.5">
-              <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                 {t('layers.customSection')}
               </h3>
 
-              <div className="space-y-2 rounded-[8px] border border-[#475569] bg-[#0b1326] p-2.5">
+              <div className="liquid-glass-card space-y-2 rounded-2xl p-2.5">
                 <input
                   type="text"
                   value={newLayerName}
@@ -288,17 +290,17 @@ export function SideDrawer({
                     if (e.key === 'Enter') handleAddLayer();
                   }}
                   placeholder={t('layers.newLayerPlaceholder')}
-                  className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input h-9 w-full rounded-xl px-3 text-xs placeholder-[var(--on-surface-muted)]"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex gap-1">
                     <button
                       type="button"
                       onClick={() => setNewLayerScope('document')}
-                      className={`h-8 rounded-[8px] border px-2 text-[11px] font-medium ${
+                      className={`h-7 rounded-full px-2.5 text-[11px] font-medium ${
                         newLayerScope === 'document'
-                          ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                          : 'border-[#475569] bg-[#111c36] text-[#93a3c8]'
+                          ? 'liquid-glass-btn-active'
+                          : 'liquid-glass-btn text-[var(--on-surface-muted)]'
                       }`}
                     >
                       {t('layers.scopeNewDoc')}
@@ -306,10 +308,10 @@ export function SideDrawer({
                     <button
                       type="button"
                       onClick={() => setNewLayerScope('page')}
-                      className={`h-8 rounded-[8px] border px-2 text-[11px] font-medium ${
+                      className={`h-7 rounded-full px-2.5 text-[11px] font-medium ${
                         newLayerScope === 'page'
-                          ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                          : 'border-[#475569] bg-[#111c36] text-[#93a3c8]'
+                          ? 'liquid-glass-btn-active'
+                          : 'liquid-glass-btn text-[var(--on-surface-muted)]'
                       }`}
                     >
                       {t('layers.scopeNewPage')}
@@ -320,7 +322,7 @@ export function SideDrawer({
                     type="button"
                     onClick={handleAddLayer}
                     disabled={!newLayerName.trim()}
-                    className="inline-flex h-8 items-center gap-1 rounded-[8px] bg-[#2665fd] px-2.5 text-xs font-medium text-white disabled:opacity-45"
+                    className="liquid-glass-cta inline-flex h-7 items-center gap-1 rounded-full px-3 text-xs font-medium disabled:opacity-40"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {t('common.add')}
@@ -339,8 +341,8 @@ export function SideDrawer({
                   return (
                     <div
                       key={layer.id}
-                      className={`rounded-[8px] border bg-[#0b1326] p-2.5 transition-colors ${
-                        isActive ? 'border-[#2665fd]' : 'border-[#475569]'
+                      className={`liquid-glass-card rounded-2xl p-2.5 transition-all ${
+                        isActive ? 'border-[var(--primary)]' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -358,7 +360,7 @@ export function SideDrawer({
                                     setEditingLayerId(null);
                                   }
                                 }}
-                                className="h-7 w-full rounded-[8px] border border-[#2665fd] bg-[#111c36] px-2 text-xs text-[#dae2fd] focus:outline-none"
+                                className="liquid-glass-input h-7 w-full rounded-lg px-2 text-xs"
                               />
                               <button
                                 type="button"
@@ -368,7 +370,7 @@ export function SideDrawer({
                                   }
                                   setEditingLayerId(null);
                                 }}
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#2665fd] text-white"
+                                className="liquid-glass-cta flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
                               >
                                 <Check className="h-3.5 w-3.5" />
                               </button>
@@ -382,26 +384,26 @@ export function SideDrawer({
                               <span
                                 className={`truncate text-sm font-medium ${
                                   layer.visible
-                                    ? 'text-[#dae2fd]'
-                                    : 'text-[#93a3c8] line-through'
+                                    ? 'text-[var(--on-surface)]'
+                                    : 'text-[var(--on-surface-muted)] line-through'
                                 }`}
                               >
                                 {layer.name}
                               </span>
-                              <span className="shrink-0 rounded-[8px] border border-[#475569] px-1.5 py-0.5 text-[10px] text-[#93a3c8]">
+                              <span className="tabular-nums shrink-0 rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2 py-0.5 text-[10px] text-[var(--on-surface-muted)]">
                                 {countInLayer}
                               </span>
                             </button>
                           )}
 
                           <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                            <span className="rounded-[8px] border border-[#475569]/70 px-1.5 py-0.5 text-[#93a3c8]">
+                            <span className="rounded-full border border-[var(--glass-divider)] px-2 py-0.5 text-[var(--on-surface-muted)]">
                               {layer.scope === 'document'
                                 ? t('layers.scopeDocument')
                                 : t('layers.scopePageOnly', { page: layer.scope })}
                             </span>
                             {isActive && (
-                              <span className="rounded-[8px] bg-[#2665fd]/20 px-1.5 py-0.5 font-medium text-[#dae2fd]">
+                              <span className="rounded-full border border-[var(--glass-divider)] bg-[var(--glass-well-bg)] px-2 py-0.5 font-medium text-[var(--on-surface)]">
                                 {t('layers.activeBadge')}
                               </span>
                             )}
@@ -412,32 +414,32 @@ export function SideDrawer({
                           <button
                             type="button"
                             onClick={() => onToggleLayerVisible(layer.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] hover:bg-[#172442]"
+                            className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
                           >
                             {layer.visible ? (
-                              <Eye className="h-4 w-4 text-[#2665fd]" />
+                              <Eye className="h-4 w-4 text-[var(--accent-text)]" />
                             ) : (
-                              <EyeOff className="h-4 w-4 text-[#93a3c8]" />
+                              <EyeOff className="h-4 w-4 text-[var(--on-surface-muted)]" />
                             )}
                           </button>
                           <button
                             type="button"
                             onClick={() => onToggleLayerLocked(layer.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] hover:bg-[#172442]"
+                            className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
                           >
                             {layer.locked ? (
-                              <Lock className="h-4 w-4 text-[#ffb4ab]" />
+                              <Lock className="h-4 w-4 text-[var(--warning)]" />
                             ) : (
-                              <Unlock className="h-4 w-4 text-[#93a3c8]" />
+                              <Unlock className="h-4 w-4 text-[var(--on-surface-muted)]" />
                             )}
                           </button>
                         </div>
                       </div>
 
                       {isActive && (
-                        <div className="mt-2.5 space-y-2 border-t border-[#475569]/50 pt-2">
+                        <div className="mt-2.5 space-y-2 border-t border-[var(--glass-divider)] pt-2">
                           <div className="flex items-center gap-2 text-[11px]">
-                            <span className="shrink-0 text-[#93a3c8]">
+                            <span className="shrink-0 text-[var(--on-surface-muted)]">
                               {t('layers.opacityLabel')}
                             </span>
                             <input
@@ -449,9 +451,9 @@ export function SideDrawer({
                               onChange={(e) =>
                                 onChangeLayerOpacity(layer.id, Number(e.target.value))
                               }
-                              className="w-full accent-[#2665fd]"
+                              className="glass-slider w-full"
                             />
-                            <span className="w-8 text-right text-[#dae2fd]">
+                            <span className="tabular-nums w-8 text-right text-[var(--on-surface)]">
                               {Math.round(layer.opacity * 100)}%
                             </span>
                           </div>
@@ -463,7 +465,7 @@ export function SideDrawer({
                                 disabled={revIdx === 0}
                                 title={t('layers.moveUp')}
                                 onClick={() => onMoveLayer(layer.id, 'up')}
-                                className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd] disabled:opacity-35"
+                                className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
@@ -472,7 +474,7 @@ export function SideDrawer({
                                 disabled={revIdx === visiblePageLayers.length - 1}
                                 title={t('layers.moveDown')}
                                 onClick={() => onMoveLayer(layer.id, 'down')}
-                                className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd] disabled:opacity-35"
+                                className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -486,7 +488,7 @@ export function SideDrawer({
                                   setEditingLayerId(layer.id);
                                   setEditingName(layer.name);
                                 }}
-                                className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd] hover:bg-[#172442]"
+                                className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
@@ -499,7 +501,7 @@ export function SideDrawer({
                                     : t('common.delete')
                                 }
                                 onClick={() => onDeleteLayer(layer.id)}
-                                className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#ffb4ab] hover:bg-[#172442] disabled:opacity-35"
+                                className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full text-[var(--error)] disabled:opacity-35"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -514,10 +516,12 @@ export function SideDrawer({
             </section>
 
             {/* Base PDF Dimming */}
-            <div className="rounded-[8px] border border-[#475569] bg-[#0b1326] p-3">
+            <div className="liquid-glass-card rounded-2xl p-3">
               <div className="mb-2 flex items-center justify-between text-xs font-medium">
-                <span className="text-[#dae2fd]">{t('layers.baseOpacity')}</span>
-                <span className="text-[#93a3c8]">{Math.round(baseOpacity * 100)}%</span>
+                <span className="text-[var(--on-surface)]">{t('layers.baseOpacity')}</span>
+                <span className="tabular-nums text-[var(--on-surface-muted)]">
+                  {Math.round(baseOpacity * 100)}%
+                </span>
               </div>
               <input
                 type="range"
@@ -526,21 +530,21 @@ export function SideDrawer({
                 step={0.05}
                 value={baseOpacity}
                 onChange={(e) => onBaseOpacityChange(Number(e.target.value))}
-                className="w-full accent-[#2665fd]"
+                className="glass-slider w-full"
               />
             </div>
 
             {/* Native PDF CAD OCG Layers */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                   {t('layers.ocgSection')}
                 </h3>
                 {ocgLayers.length > 0 && (
                   <button
                     type="button"
                     onClick={onResetOcgLayers}
-                    className="inline-flex items-center gap-1 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2 py-1 text-[11px] font-medium text-[#dae2fd] hover:bg-[#172442]"
+                    className="liquid-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
                   >
                     <RotateCcw className="h-3 w-3" />
                     {t('layers.ocgReset')}
@@ -549,7 +553,7 @@ export function SideDrawer({
               </div>
 
               {ocgLayers.length === 0 ? (
-                <div className="rounded-[8px] border border-[#475569]/70 bg-[#0b1326] p-3 text-xs text-[#93a3c8]">
+                <div className="liquid-glass-card rounded-2xl p-3 text-xs text-[var(--on-surface-muted)]">
                   {t('layers.ocgEmpty')}
                 </div>
               ) : (
@@ -561,19 +565,21 @@ export function SideDrawer({
                         key={ocg.id}
                         type="button"
                         onClick={() => onToggleOcgLayer(ocg.id)}
-                        className="flex h-10 w-full items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 text-left text-sm hover:bg-[#172442]"
+                        className="liquid-glass-card flex h-10 w-full items-center justify-between rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--glass-btn-hover)]"
                       >
                         <span
                           className={`truncate ${
-                            isVisible ? 'text-[#dae2fd]' : 'text-[#93a3c8] line-through'
+                            isVisible
+                              ? 'text-[var(--on-surface)]'
+                              : 'text-[var(--on-surface-muted)] line-through'
                           }`}
                         >
                           {ocg.name}
                         </span>
                         {isVisible ? (
-                          <Eye className="h-4 w-4 shrink-0 text-[#2665fd]" />
+                          <Eye className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
                         ) : (
-                          <EyeOff className="h-4 w-4 shrink-0 text-[#93a3c8]" />
+                          <EyeOff className="h-4 w-4 shrink-0 text-[var(--on-surface-muted)]" />
                         )}
                       </button>
                     );
@@ -588,11 +594,11 @@ export function SideDrawer({
           <div className="space-y-5">
             {/* Count Groups CRUD */}
             <section className="space-y-2.5">
-              <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                 {t('measure.countSection')}
               </h3>
 
-              <div className="space-y-2 rounded-[8px] border border-[#475569] bg-[#0b1326] p-2.5">
+              <div className="liquid-glass-card space-y-2 rounded-2xl p-2.5">
                 <input
                   type="text"
                   value={newGroupName}
@@ -601,7 +607,7 @@ export function SideDrawer({
                     if (e.key === 'Enter') handleAddCountGroup();
                   }}
                   placeholder={t('measure.newGroupPlaceholder')}
-                  className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input h-9 w-full rounded-xl px-3 text-xs placeholder-[var(--on-surface-muted)]"
                 />
 
                 <div className="flex items-center justify-between gap-2">
@@ -611,8 +617,10 @@ export function SideDrawer({
                         key={c}
                         type="button"
                         onClick={() => setNewGroupColor(c)}
-                        className={`h-5 w-5 rounded-[8px] border ${
-                          newGroupColor === c ? 'border-white' : 'border-[#475569]'
+                        className={`h-5 w-5 rounded-full border ${
+                          newGroupColor === c
+                            ? 'border-[var(--on-surface)] ring-2 ring-[var(--primary)]/60'
+                            : 'border-[var(--glass-btn-border)]'
                         }`}
                         style={{ backgroundColor: c }}
                       />
@@ -622,10 +630,14 @@ export function SideDrawer({
                   <select
                     value={newGroupShape}
                     onChange={(e) => setNewGroupShape(e.target.value as CountMarkerShape)}
-                    className="h-7 rounded-[8px] border border-[#475569] bg-[#111c36] px-1.5 text-[11px] text-[#dae2fd]"
+                    className="liquid-glass-input h-7 rounded-lg px-1.5 text-[11px]"
                   >
                     {COUNT_SHAPES.map((s) => (
-                      <option key={s} value={s}>
+                      <option
+                        key={s}
+                        value={s}
+                        style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                      >
                         {s}
                       </option>
                     ))}
@@ -635,7 +647,7 @@ export function SideDrawer({
                     type="button"
                     disabled={!newGroupName.trim()}
                     onClick={handleAddCountGroup}
-                    className="inline-flex h-7 items-center gap-1 rounded-[8px] bg-[#2665fd] px-2 text-xs font-medium text-white disabled:opacity-45"
+                    className="liquid-glass-cta inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium disabled:opacity-40"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {t('common.add')}
@@ -644,7 +656,7 @@ export function SideDrawer({
               </div>
 
               {countGroups.length === 0 ? (
-                <div className="rounded-[8px] border border-[#475569]/70 bg-[#0b1326] p-3 text-xs text-[#93a3c8]">
+                <div className="liquid-glass-card rounded-2xl p-3 text-xs text-[var(--on-surface-muted)]">
                   {t('measure.noGroups')}
                 </div>
               ) : (
@@ -661,8 +673,8 @@ export function SideDrawer({
                     return (
                       <div
                         key={grp.id}
-                        className={`flex items-center justify-between gap-2 rounded-[8px] border bg-[#0b1326] p-2.5 ${
-                          isActive ? 'border-[#2665fd]' : 'border-[#475569]'
+                        className={`liquid-glass-card flex items-center justify-between gap-2 rounded-2xl p-2.5 ${
+                          isActive ? 'border-[var(--primary)]' : ''
                         }`}
                       >
                         <button
@@ -671,14 +683,14 @@ export function SideDrawer({
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         >
                           <span
-                            className="h-3.5 w-3.5 shrink-0 rounded-[8px]"
+                            className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--glass-btn-border)]"
                             style={{ backgroundColor: grp.color }}
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-semibold text-[#dae2fd]">
+                            <div className="truncate text-xs font-semibold text-[var(--on-surface)]">
                               {grp.name}
                             </div>
-                            <div className="text-[11px] text-[#93a3c8]">
+                            <div className="tabular-nums text-[11px] text-[var(--on-surface-muted)]">
                               {t('measure.pageCount', { count: pageCountNum })} ·{' '}
                               {t('measure.totalCount', { count: totalCountNum })}
                             </div>
@@ -688,7 +700,7 @@ export function SideDrawer({
                         <button
                           type="button"
                           onClick={() => onDeleteCountGroup(grp.id)}
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#ffb4ab]"
+                          className="liquid-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--error)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -701,12 +713,12 @@ export function SideDrawer({
 
             {/* Measurements List */}
             <section className="space-y-2.5">
-              <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                 {t('measure.measurementsSection')}
               </h3>
 
               {pageMeasurements.length === 0 ? (
-                <div className="rounded-[8px] border border-[#475569]/70 bg-[#0b1326] p-3 text-xs text-[#93a3c8]">
+                <div className="liquid-glass-card rounded-2xl p-3 text-xs text-[var(--on-surface-muted)]">
                   {t('measure.noMeasurements')}
                 </div>
               ) : (
@@ -722,20 +734,24 @@ export function SideDrawer({
                     return (
                       <div
                         key={m.id}
-                        className="flex items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 py-2 text-xs"
+                        className="liquid-glass-card flex items-center justify-between rounded-xl px-3 py-2 text-xs"
                       >
                         <div className="flex items-center gap-2">
                           <span
-                            className="h-2.5 w-2.5 rounded-[8px]"
+                            className="h-2.5 w-2.5 rounded-full"
                             style={{ backgroundColor: m.color }}
                           />
-                          <span className="text-[#93a3c8]">#{idx + 1}</span>
-                          <span className="font-semibold text-[#dae2fd]">{formatted}</span>
+                          <span className="tabular-nums text-[var(--on-surface-muted)]">
+                            #{idx + 1}
+                          </span>
+                          <span className="tabular-nums font-semibold text-[var(--on-surface)]">
+                            {formatted}
+                          </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => onDeleteAnnotationById(m.id)}
-                          className="text-[#ffb4ab] hover:opacity-80"
+                          className="text-[var(--error)] hover:opacity-80"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -750,34 +766,33 @@ export function SideDrawer({
 
         {activeTab === 'time' && (
           <div className="space-y-4">
-            <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
               {t('time.section')}
             </h3>
 
-            {/* Selected Annotation Time, Layer Transfer, Copy & Delete */}
             {selectedAnnotation && (
-              <div className="space-y-2.5 rounded-[8px] border border-[#2665fd] bg-[#0b1326] p-3">
-                <div className="text-xs font-semibold text-[#dae2fd]">
+              <div className="liquid-glass-card space-y-2.5 rounded-2xl border-[var(--primary)]/60 p-3">
+                <div className="text-xs font-semibold text-[var(--on-surface)]">
                   {t('time.selectedTitle')}
                 </div>
-                <div className="flex items-center justify-between text-xs text-[#93a3c8]">
+                <div className="flex items-center justify-between text-xs text-[var(--on-surface-muted)]">
                   <span>{t('time.selectedDate')}</span>
-                  <span className="font-medium text-[#dae2fd]">
+                  <span className="tabular-nums font-medium text-[var(--on-surface)]">
                     {selectedAnnotation.dateKey}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#93a3c8]">{t('time.selectedPeriod')}</span>
+                  <span className="text-[var(--on-surface-muted)]">{t('time.selectedPeriod')}</span>
                   <div className="flex gap-1">
                     {(['AM', 'PM'] as const).map((p) => (
                       <button
                         key={p}
                         type="button"
                         onClick={() => onUpdateAnnotationPeriod(selectedAnnotation.id, p)}
-                        className={`h-7 rounded-[8px] border px-2.5 text-xs font-medium ${
+                        className={`h-7 rounded-full px-3 text-xs font-medium ${
                           selectedAnnotation.period === p
-                            ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                            : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+                            ? 'liquid-glass-btn-active'
+                            : 'liquid-glass-btn'
                         }`}
                       >
                         {p === 'AM' ? t('time.am') : t('time.pm')}
@@ -786,20 +801,25 @@ export function SideDrawer({
                   </div>
                 </div>
 
-                {/* Transfer to another unlocked layer */}
                 <div className="space-y-1 text-xs">
-                  <span className="text-[#93a3c8]">{t('editor.transferLayer')}</span>
+                  <span className="text-[var(--on-surface-muted)]">
+                    {t('editor.transferLayer')}
+                  </span>
                   <select
                     value={selectedAnnotation.layerId}
                     onChange={(e) =>
                       onTransferAnnotationLayer(selectedAnnotation.id, e.target.value)
                     }
-                    className="h-8 w-full rounded-[8px] border border-[#475569] bg-[#111c36] px-2 text-xs text-[#dae2fd]"
+                    className="liquid-glass-input h-8 w-full rounded-xl px-2 text-xs"
                   >
                     {visiblePageLayers
                       .filter((l) => !l.locked)
                       .map((l) => (
-                        <option key={l.id} value={l.id}>
+                        <option
+                          key={l.id}
+                          value={l.id}
+                          style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                        >
                           {l.name}
                         </option>
                       ))}
@@ -810,7 +830,7 @@ export function SideDrawer({
                   <button
                     type="button"
                     onClick={() => onCopySelectedAnnotation(selectedAnnotation)}
-                    className="flex h-8 items-center justify-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] text-xs font-medium text-[#dae2fd]"
+                    className="liquid-glass-btn flex h-8 items-center justify-center gap-1 rounded-full text-xs font-medium"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     {t('editor.copySelected')}
@@ -818,7 +838,7 @@ export function SideDrawer({
                   <button
                     type="button"
                     onClick={() => onDeleteAnnotationById(selectedAnnotation.id)}
-                    className="flex h-8 items-center justify-center gap-1 rounded-[8px] border border-[#ffb4ab]/60 bg-[#ffb4ab]/10 text-xs font-medium text-[#ffb4ab]"
+                    className="flex h-8 items-center justify-center gap-1 rounded-full border border-[var(--error)]/55 bg-[#fb7185]/15 text-xs font-medium text-[var(--error-text)] hover:bg-[#fb7185]/25"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     {t('common.delete')}
@@ -828,9 +848,11 @@ export function SideDrawer({
             )}
 
             {/* Time Precision & Display Mode */}
-            <div className="space-y-3 rounded-[8px] border border-[#475569] bg-[#0b1326] p-3">
+            <div className="liquid-glass-card space-y-3 rounded-2xl p-3">
               <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-[#dae2fd]">{t('time.amPmToggle')}</span>
+                <span className="font-medium text-[var(--on-surface)]">
+                  {t('time.amPmToggle')}
+                </span>
                 <input
                   type="checkbox"
                   checked={timeFilter.useAmPmPrecision}
@@ -841,22 +863,24 @@ export function SideDrawer({
                       selectedPeriod: e.target.checked ? timeFilter.selectedPeriod : null,
                     })
                   }
-                  className="h-4 w-4 accent-[#2665fd]"
+                  className="h-4 w-4 accent-[var(--primary)]"
                 />
               </label>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] text-[#93a3c8]">{t('time.modeLabel')}</div>
+                <div className="text-[11px] text-[var(--on-surface-muted)]">
+                  {t('time.modeLabel')}
+                </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
                       onTimeFilterChange({ ...timeFilter, mode: 'highlight' })
                     }
-                    className={`h-8 rounded-[8px] border text-xs font-medium ${
+                    className={`h-8 rounded-full text-xs font-medium ${
                       timeFilter.mode === 'highlight'
-                        ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                        : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+                        ? 'liquid-glass-btn-active'
+                        : 'liquid-glass-btn'
                     }`}
                   >
                     {t('time.modeHighlight')}
@@ -866,10 +890,10 @@ export function SideDrawer({
                     onClick={() =>
                       onTimeFilterChange({ ...timeFilter, mode: 'isolate' })
                     }
-                    className={`h-8 rounded-[8px] border text-xs font-medium ${
+                    className={`h-8 rounded-full text-xs font-medium ${
                       timeFilter.mode === 'isolate'
-                        ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                        : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+                        ? 'liquid-glass-btn-active'
+                        : 'liquid-glass-btn'
                     }`}
                   >
                     {t('time.modeIsolate')}
@@ -878,7 +902,9 @@ export function SideDrawer({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] text-[#93a3c8]">{t('time.newStampLabel')}</div>
+                <div className="text-[11px] text-[var(--on-surface-muted)]">
+                  {t('time.newStampLabel')}
+                </div>
                 <div className="grid grid-cols-3 gap-1">
                   {(['auto', 'AM', 'PM'] as const).map((opt) => (
                     <button
@@ -890,10 +916,10 @@ export function SideDrawer({
                           newAnnotationPeriodOverride: opt,
                         })
                       }
-                      className={`h-8 rounded-[8px] border text-xs font-medium ${
+                      className={`h-8 rounded-full text-xs font-medium ${
                         timeFilter.newAnnotationPeriodOverride === opt
-                          ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                          : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+                          ? 'liquid-glass-btn-active'
+                          : 'liquid-glass-btn'
                       }`}
                     >
                       {opt === 'auto'
@@ -917,14 +943,14 @@ export function SideDrawer({
                     selectedPeriod: null,
                   })
                 }
-                className="flex h-9 w-full items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326] text-xs font-medium text-[#dae2fd] hover:border-[#2665fd]"
+                className="liquid-glass-btn flex h-9 w-full items-center justify-center rounded-full text-xs font-medium"
               >
                 {t('time.clearFilter')}
               </button>
             )}
 
             {timeBuckets.length === 0 ? (
-              <div className="rounded-[8px] border border-[#475569]/70 bg-[#0b1326] p-3 text-xs text-[#93a3c8]">
+              <div className="liquid-glass-card rounded-2xl p-3 text-xs text-[var(--on-surface-muted)]">
                 {t('time.empty')}
               </div>
             ) : (
@@ -952,25 +978,19 @@ export function SideDrawer({
                               }
                         )
                       }
-                      className={`flex h-10 w-full items-center justify-between rounded-[8px] border px-3 text-xs font-medium transition-colors ${
+                      className={`flex h-10 w-full items-center justify-between rounded-xl px-3 text-xs font-medium transition-all ${
                         isSelected
-                          ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                          : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
+                          ? 'liquid-glass-btn-active'
+                          : 'liquid-glass-card hover:bg-[var(--glass-btn-hover)]'
                       }`}
                     >
-                      <span>
+                      <span className="tabular-nums">
                         {bucket.dateKey}
                         {bucket.period
                           ? ` · ${bucket.period === 'AM' ? t('time.am') : t('time.pm')}`
                           : ''}
                       </span>
-                      <span
-                        className={`rounded-[8px] px-2 py-0.5 text-[11px] ${
-                          isSelected
-                            ? 'bg-white/20 text-white'
-                            : 'border border-[#475569] text-[#93a3c8]'
-                        }`}
-                      >
+                      <span className="tabular-nums rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2 py-0.5 text-[11px]">
                         {t('time.itemsCount', { count: bucket.count })}
                       </span>
                     </button>
@@ -990,10 +1010,8 @@ export function SideDrawer({
                   key={page}
                   type="button"
                   onClick={() => onSelectPage(page)}
-                  className={`flex h-11 w-full items-center justify-between rounded-[8px] border px-3 text-sm font-medium ${
-                    active
-                      ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                      : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
+                  className={`tabular-nums flex h-11 w-full items-center justify-between rounded-xl px-3.5 text-sm font-medium ${
+                    active ? 'liquid-glass-btn-active' : 'liquid-glass-card hover:bg-[var(--glass-btn-hover)]'
                   }`}
                 >
                   <span>
@@ -1008,18 +1026,18 @@ export function SideDrawer({
         {activeTab === 'versions' && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                 {t('versions.section')}
               </h3>
               {dagHealth.valid && (
-                <span className="inline-flex items-center gap-1 text-[10px] text-[#93a3c8]">
-                  <CheckCircle2 className="h-3 w-3 text-[#2665fd]" />
+                <span className="inline-flex items-center gap-1 text-[10px] text-[var(--on-surface-muted)]">
+                  <CheckCircle2 className="h-3 w-3 text-[var(--success)]" />
                   {t('versions.dagHealthy', { count: dagHealth.nodeCount })}
                 </span>
               )}
             </div>
 
-            <div className="space-y-2 rounded-[8px] border border-[#475569] bg-[#0b1326] p-2.5">
+            <div className="liquid-glass-card space-y-2 rounded-2xl p-2.5">
               <input
                 type="text"
                 value={checkpointLabel}
@@ -1028,20 +1046,22 @@ export function SideDrawer({
                   if (e.key === 'Enter') handleSaveCheckpoint();
                 }}
                 placeholder={t('versions.checkpointPlaceholder')}
-                className="h-9 w-full rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+                className="liquid-glass-input h-9 w-full rounded-xl px-3 text-xs placeholder-[var(--on-surface-muted)]"
               />
               <button
                 type="button"
                 disabled={!checkpointLabel.trim()}
                 onClick={handleSaveCheckpoint}
-                className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] bg-[#2665fd] text-xs font-medium text-white disabled:opacity-45"
+                className="liquid-glass-cta flex h-8 w-full items-center justify-center gap-1.5 rounded-full text-xs font-medium disabled:opacity-40"
               >
                 <GitBranch className="h-3.5 w-3.5" />
                 {t('versions.createCheckpoint')}
               </button>
             </div>
 
-            <p className="text-[11px] text-[#93a3c8]">{t('versions.checkoutHint')}</p>
+            <p className="text-[11px] text-[var(--on-surface-muted)]">
+              {t('versions.checkoutHint')}
+            </p>
 
             <div className="space-y-2">
               {treeRows.map(({ node, depth }) => {
@@ -1050,8 +1070,8 @@ export function SideDrawer({
                   <div
                     key={node.id}
                     style={{ marginLeft: `${Math.min(depth, 5) * 14}px` }}
-                    className={`rounded-[8px] border bg-[#0b1326] p-2.5 ${
-                      isCurrent ? 'border-[#2665fd]' : 'border-[#475569]'
+                    className={`liquid-glass-card rounded-2xl p-2.5 ${
+                      isCurrent ? 'border-[var(--primary)]' : ''
                     }`}
                   >
                     <button
@@ -1060,28 +1080,28 @@ export function SideDrawer({
                       className="w-full text-left"
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate text-xs font-semibold text-[#dae2fd]">
+                        <span className="truncate text-xs font-semibold text-[var(--on-surface)]">
                           {node.label}
                         </span>
                         {isCurrent && (
-                          <span className="shrink-0 rounded-[8px] bg-[#2665fd] px-1.5 py-0.5 text-[10px] font-medium text-white">
+                          <span className="liquid-glass-cta shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium">
                             {t('versions.activeBadge')}
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-[#93a3c8]">
+                      <p className="mt-0.5 truncate text-[11px] text-[var(--on-surface-muted)]">
                         {node.note} · {node.annotationCount} items
                       </p>
-                      <p className="mt-1 text-[10px] text-[#93a3c8]">
+                      <p className="tabular-nums mt-1 text-[10px] text-[var(--on-surface-muted)]">
                         {new Date(node.timestamp).toLocaleString()}
                       </p>
                     </button>
 
-                    <div className="mt-2 flex justify-end border-t border-[#475569]/40 pt-1.5">
+                    <div className="mt-2 flex justify-end border-t border-[var(--glass-divider)] pt-1.5">
                       <button
                         type="button"
                         onClick={() => onSaveBranchAsProject(node.id)}
-                        className="inline-flex h-6 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2 text-[10px] text-[#dae2fd] hover:border-[#2665fd]"
+                        className="liquid-glass-btn inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[10px]"
                       >
                         <Copy className="h-3 w-3" />
                         {t('versions.saveBranchAs')}

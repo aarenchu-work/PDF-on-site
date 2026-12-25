@@ -135,16 +135,24 @@ export function LoupeOverlay({
 
   return (
     <div
-      className="pointer-events-none absolute z-30 overflow-hidden rounded-[8px] border-2 border-[#2665fd] bg-[#0b1326]"
+      className="pointer-events-none absolute z-30 flex flex-col items-center gap-1.5"
       style={{
         left: `${left}px`,
         top: `${top}px`,
         width: `${LOUPE_SIZE}px`,
-        height: `${LOUPE_SIZE}px`,
       }}
     >
-      <canvas ref={loupeCanvasRef} className="h-full w-full" />
-      <div className="absolute bottom-1 left-1 rounded-[8px] bg-[#0b1326]/90 px-1.5 py-0.5 text-[10px] font-medium text-[#dae2fd]">
+      <div
+        className="overflow-hidden rounded-full border-2 border-[var(--glass-border)] bg-[var(--surface)] ring-2 ring-[var(--primary)]/60"
+        style={{
+          width: `${LOUPE_SIZE}px`,
+          height: `${LOUPE_SIZE}px`,
+          boxShadow: 'var(--glass-specular), var(--glass-shadow)',
+        }}
+      >
+        <canvas ref={loupeCanvasRef} className="h-full w-full" />
+      </div>
+      <div className="liquid-glass-capsule tabular-nums rounded-full px-2.5 py-0.5 text-[10px] font-medium text-[var(--on-surface)]">
         {pdfPt.x.toFixed(1)}, {pdfPt.y.toFixed(1)}
       </div>
     </div>

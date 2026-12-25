@@ -162,9 +162,9 @@ export function VirtualRulerOverlay({
         onPointerMove={handleRotateHandlePointerMove}
         onPointerUp={handleRotateHandlePointerUp}
         onPointerCancel={handleRotateHandlePointerUp}
-        className="pointer-events-auto absolute -left-9 top-1/2 flex h-9 w-8 -translate-y-1/2 cursor-grab items-center justify-center rounded-[8px] border border-[#2665fd] bg-[#111c36]/95 text-[#dae2fd] active:cursor-grabbing"
+        className="liquid-glass-capsule pointer-events-auto absolute -left-10 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-grab items-center justify-center rounded-full text-[var(--on-surface)] active:cursor-grabbing"
       >
-        <RotateCw className="h-4 w-4 text-[#2665fd]" />
+        <RotateCw className="h-4 w-4 text-[var(--accent-text)]" />
       </button>
 
       {/* Right Rotation Handle */}
@@ -175,30 +175,32 @@ export function VirtualRulerOverlay({
         onPointerMove={handleRotateHandlePointerMove}
         onPointerUp={handleRotateHandlePointerUp}
         onPointerCancel={handleRotateHandlePointerUp}
-        className="pointer-events-auto absolute -right-9 top-1/2 flex h-9 w-8 -translate-y-1/2 cursor-grab items-center justify-center rounded-[8px] border border-[#2665fd] bg-[#111c36]/95 text-[#dae2fd] active:cursor-grabbing"
+        className="liquid-glass-capsule pointer-events-auto absolute -right-10 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-grab items-center justify-center rounded-full text-[var(--on-surface)] active:cursor-grabbing"
       >
-        <RotateCw className="h-4 w-4 text-[#2665fd]" />
+        <RotateCw className="h-4 w-4 text-[var(--accent-text)]" />
       </button>
 
-      {/* Translucent ruler body */}
+      {/* Translucent Liquid Glass ruler body */}
       <div
-        className="relative h-full w-full overflow-hidden rounded-[8px] border bg-[#111c36]/80 backdrop-blur-[2px]"
+        className="relative h-full w-full overflow-hidden rounded-2xl border backdrop-blur-md"
         style={{
-          borderColor: activeSnapEdge !== 0 ? '#2665fd' : '#475569',
+          backgroundColor: 'var(--glass-ruler-bg)',
+          boxShadow: 'var(--glass-specular), var(--glass-shadow)',
+          borderColor: activeSnapEdge !== 0 ? 'var(--primary)' : 'var(--glass-border)',
         }}
       >
         {/* Top Edge Highlight */}
         <div
           className="absolute left-0 top-0 h-[2px] w-full transition-colors"
           style={{
-            backgroundColor: activeSnapEdge === -1 ? '#2665fd' : 'rgba(218, 226, 253, 0.25)',
+            backgroundColor: activeSnapEdge === -1 ? 'var(--primary)' : 'var(--glass-ruler-edge)',
           }}
         />
         {/* Bottom Edge Highlight */}
         <div
           className="absolute bottom-0 left-0 h-[2px] w-full transition-colors"
           style={{
-            backgroundColor: activeSnapEdge === 1 ? '#2665fd' : 'rgba(218, 226, 253, 0.25)',
+            backgroundColor: activeSnapEdge === 1 ? 'var(--primary)' : 'var(--glass-ruler-edge)',
           }}
         />
 
@@ -208,13 +210,16 @@ export function VirtualRulerOverlay({
           const h = tick.isMajor ? 11 : 5;
           return (
             <div key={idx} className="absolute top-0 bottom-0" style={{ left: `${left}px` }}>
-              <div className="w-px bg-[#dae2fd]/70" style={{ height: `${h}px` }} />
               <div
-                className="absolute bottom-0 w-px bg-[#dae2fd]/70"
-                style={{ height: `${h}px` }}
+                className="w-px"
+                style={{ height: `${h}px`, backgroundColor: 'var(--glass-ruler-tick)' }}
+              />
+              <div
+                className="absolute bottom-0 w-px"
+                style={{ height: `${h}px`, backgroundColor: 'var(--glass-ruler-tick)' }}
               />
               {tick.label && (
-                <span className="absolute left-1 top-2.5 text-[9px] font-medium text-[#93a3c8]">
+                <span className="tabular-nums absolute left-1 top-2.5 text-[9px] font-medium text-[var(--on-surface-muted)]">
                   {tick.label}
                 </span>
               )}
@@ -231,7 +236,7 @@ export function VirtualRulerOverlay({
             <button
               type="button"
               onClick={() => onRotateDeltaDeg(-1)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               -1°
             </button>
@@ -239,7 +244,7 @@ export function VirtualRulerOverlay({
               type="button"
               title={t('ruler.negFortyFiveDegTitle')}
               onClick={() => onSetExactDeg(-45)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               {t('ruler.negFortyFiveDeg')}
             </button>
@@ -247,14 +252,14 @@ export function VirtualRulerOverlay({
               type="button"
               title={t('ruler.zeroDegTitle')}
               onClick={() => onSetExactDeg(0)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               {t('ruler.zeroDeg')}
             </button>
           </div>
 
           <div
-            className="pointer-events-auto flex items-center gap-1.5 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-2 py-0.5 text-xs font-semibold text-[#dae2fd]"
+            className="liquid-glass-capsule pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold text-[var(--on-surface)]"
             onPointerDown={(e) => e.stopPropagation()}
           >
             {editingAngle ? (
@@ -278,7 +283,7 @@ export function VirtualRulerOverlay({
                     setEditingAngle(false);
                   }
                 }}
-                className="h-5 w-14 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-1 text-center text-xs text-[#dae2fd] focus:outline-none"
+                className="liquid-glass-input tabular-nums h-5 w-14 rounded-full px-1 text-center text-xs"
               />
             ) : (
               <button
@@ -287,7 +292,9 @@ export function VirtualRulerOverlay({
                   setAngleInput(displayDeg.toFixed(1));
                   setEditingAngle(true);
                 }}
-                className={ruler.snappedDeg !== null ? 'text-[#2665fd]' : 'text-[#dae2fd]'}
+                className={`tabular-nums ${
+                  ruler.snappedDeg !== null ? 'text-[var(--accent-text)]' : 'text-[var(--on-surface)]'
+                }`}
               >
                 {displayDeg.toFixed(1)}°
               </button>
@@ -297,10 +304,10 @@ export function VirtualRulerOverlay({
               type="button"
               title={ruler.angleSnapEnabled ? t('ruler.snapOn') : t('ruler.snapOff')}
               onClick={onToggleAngleSnap}
-              className={`inline-flex h-5 items-center gap-0.5 rounded-[8px] border px-1 text-[10px] font-medium ${
+              className={`inline-flex h-5 items-center gap-0.5 rounded-full border px-1.5 text-[10px] font-medium ${
                 ruler.angleSnapEnabled
-                  ? 'border-[#2665fd] bg-[#2665fd]/20 text-[#2665fd]'
-                  : 'border-[#475569] text-[#93a3c8]'
+                  ? 'liquid-glass-btn-active'
+                  : 'border-[var(--glass-btn-border)] text-[var(--on-surface-muted)]'
               }`}
             >
               <Magnet className="h-2.5 w-2.5" />
@@ -316,7 +323,7 @@ export function VirtualRulerOverlay({
               type="button"
               title={t('ruler.fortyFiveDegTitle')}
               onClick={() => onSetExactDeg(45)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               {t('ruler.fortyFiveDeg')}
             </button>
@@ -324,14 +331,14 @@ export function VirtualRulerOverlay({
               type="button"
               title={t('ruler.ninetyDegTitle')}
               onClick={() => onSetExactDeg(90)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               {t('ruler.ninetyDeg')}
             </button>
             <button
               type="button"
               onClick={() => onRotateDeltaDeg(1)}
-              className="h-6 rounded-[8px] border border-[#475569] bg-[#0b1326]/95 px-1.5 text-[11px] font-medium text-[#dae2fd] hover:border-[#2665fd]"
+              className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
               +1°
             </button>

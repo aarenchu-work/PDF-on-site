@@ -1403,7 +1403,11 @@ export function PdfCanvasViewport({
   return (
     <div
       ref={containerRef}
-      className="blueprint-canvas-surface relative h-full w-full overflow-hidden bg-[#0b1326]"
+      className="blueprint-canvas-surface relative h-full w-full overflow-hidden bg-[var(--surface-canvas)]"
+      style={{
+        backgroundImage: 'radial-gradient(var(--glass-grid-line) 1px, transparent 1px)',
+        backgroundSize: '24px 24px',
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUpOrCancel}
@@ -1426,10 +1430,12 @@ export function PdfCanvasViewport({
         className="pointer-events-none absolute left-0 top-0 h-full w-full"
       />
 
-      {/* Paper Border */}
+      {/* Paper Border with subtle ambient sheet shadow */}
       <div
-        className="pointer-events-none absolute left-0 top-0 border border-[#475569]/70"
+        className="pointer-events-none absolute left-0 top-0 border"
         style={{
+          borderColor: 'var(--glass-paper-border)',
+          boxShadow: 'var(--glass-paper-shadow)',
           transformOrigin: '0 0',
           transform: `translate3d(${viewport.offset_x}px, ${viewport.offset_y}px, 0)`,
           width: `${pageSize.widthPt * viewport.zoom}px`,
@@ -1509,7 +1515,7 @@ export function PdfCanvasViewport({
       {/* Live Straight-line Length Badge */}
       {liveLengthBadge && (
         <div
-          className="pointer-events-none absolute left-0 top-0 z-20 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-2.5 py-1 text-xs font-semibold text-[#dae2fd]"
+          className="liquid-glass-capsule tabular-nums pointer-events-none absolute left-0 top-0 z-20 rounded-full px-3 py-1 text-xs font-semibold text-[var(--on-surface)]"
           style={{
             transform: `translate(${liveLengthBadge.screen.x + 14}px, ${Math.max(
               liveLengthBadge.screen.y - 34,
@@ -1524,11 +1530,11 @@ export function PdfCanvasViewport({
       {/* AutoCAD-style Compact Floating Dynamic Input for 2-pt / 6-pt Calibration */}
       {calibrationPick?.pendingEndForInput && dynamicInputScreen && dynamicInputSeg && (
         <div
-          className="absolute z-40 w-[224px] rounded-[8px] border border-[#2665fd] bg-[#111c36]/95 p-2"
+          className="liquid-glass-sheet absolute z-40 w-[236px] rounded-2xl p-2.5"
           style={{
             left: `${Math.min(
               Math.max(dynamicInputScreen.x + 12, 12),
-              Math.max(containerSize.width - 236, 12)
+              Math.max(containerSize.width - 248, 12)
             )}px`,
             top: `${Math.min(
               Math.max(dynamicInputScreen.y - 26, 12),
@@ -1537,14 +1543,14 @@ export function PdfCanvasViewport({
           }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium text-[#93a3c8]">
-            <span className="text-[#dae2fd]">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium text-[var(--on-surface-muted)]">
+            <span className="text-[var(--on-surface)]">
               {t('editor.dynamicInputTitle', {
                 line: calibrationPick.targetLineIndex + 1,
                 total: calibrationPick.mode === 'six-point' ? 3 : 1,
               })}
             </span>
-            <span>
+            <span className="tabular-nums">
               {Math.hypot(
                 dynamicInputSeg.end.x - dynamicInputSeg.start.x,
                 dynamicInputSeg.end.y - dynamicInputSeg.start.y
@@ -1580,15 +1586,15 @@ export function PdfCanvasViewport({
                 }
               }}
               placeholder="3000"
-              className="h-8 min-w-0 flex-1 rounded-[8px] border border-[#2665fd] bg-[#0b1326] px-2 text-xs font-semibold text-[#dae2fd] placeholder-[#93a3c8] focus:outline-none"
+              className="liquid-glass-input tabular-nums h-8 min-w-0 flex-1 rounded-xl px-2 text-xs font-semibold"
             />
             <select
               value={dynamicCalibUnit}
               onChange={(e) => setDynamicCalibUnit(e.target.value as LengthUnit)}
-              className="h-8 rounded-[8px] border border-[#475569] bg-[#0b1326] px-1 text-[11px] text-[#dae2fd] focus:outline-none"
+              className="liquid-glass-input h-8 rounded-xl px-1.5 text-[11px]"
             >
               {(['mm', 'cm', 'm', 'in', 'ft'] as const).map((u) => (
-                <option key={u} value={u}>
+                <option key={u} value={u} style={{ backgroundColor: 'var(--glass-option-bg)' }}>
                   {u}
                 </option>
               ))}
@@ -1596,14 +1602,14 @@ export function PdfCanvasViewport({
             <button
               type="submit"
               disabled={!Number.isFinite(Number(dynamicCalibLength)) || Number(dynamicCalibLength) <= 0}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#2665fd] text-white disabled:opacity-40"
+              className="liquid-glass-cta flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => onCalibrationDynamicDiscard(calibrationPick.targetLineIndex)}
-              className="flex h-8 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326] text-[#93a3c8] hover:text-[#ffb4ab]"
+              className="liquid-glass-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-[var(--on-surface-muted)] hover:text-[var(--error)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1614,7 +1620,7 @@ export function PdfCanvasViewport({
       {/* Floating Text Box Input (Scribble / Keyboard compatible) */}
       {pendingTextAnchor && (
         <div
-          className="absolute z-40 w-64 rounded-[8px] border border-[#2665fd] bg-[#111c36] p-2.5"
+          className="liquid-glass-sheet absolute z-40 w-64 rounded-2xl p-3"
           style={{
             left: `${Math.min(Math.max(pendingTextAnchor.screen.x, 12), containerSize.width - 270)}px`,
             top: `${Math.min(Math.max(pendingTextAnchor.screen.y, 12), containerSize.height - 140)}px`,
@@ -1631,13 +1637,13 @@ export function PdfCanvasViewport({
               )
             }
             placeholder={t('editor.textPlaceholder')}
-            className="w-full rounded-[8px] border border-[#475569] bg-[#0b1326] p-2 text-xs text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+            className="liquid-glass-input w-full rounded-xl p-2 text-xs placeholder-[var(--on-surface-muted)]"
           />
           <div className="mt-2 flex justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setPendingTextAnchor(null)}
-              className="h-7 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2.5 text-xs text-[#dae2fd]"
+              className="liquid-glass-btn h-7 rounded-full px-3 text-xs"
             >
               {t('common.cancel')}
             </button>
@@ -1655,7 +1661,7 @@ export function PdfCanvasViewport({
                 }
                 setPendingTextAnchor(null);
               }}
-              className="h-7 rounded-[8px] bg-[#2665fd] px-3 text-xs font-medium text-white"
+              className="liquid-glass-cta h-7 rounded-full px-3.5 text-xs font-medium"
             >
               {t('common.save')}
             </button>
@@ -1663,26 +1669,26 @@ export function PdfCanvasViewport({
         </div>
       )}
 
-      {/* Compact Pencil Hover Cursor (no full-screen giant crosshair) */}
+      {/* Compact Pencil Hover Cursor */}
       {hoverInfo && !liveLengthBadge && !showLoupe && (
         <>
           <div
-            className="pointer-events-none absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 rounded-[8px] border"
+            className="pointer-events-none absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full border"
             style={{
               width: activeTool === 'eraser' ? '20px' : '12px',
               height: activeTool === 'eraser' ? '20px' : '12px',
               borderColor:
                 activeTool === 'eraser'
-                  ? '#ffb4ab'
+                  ? 'var(--error)'
                   : activeSnapEdge !== 0
-                    ? '#2665fd'
-                    : '#dae2fd',
+                    ? 'var(--primary)'
+                    : 'var(--on-surface)',
               transform: `translate(${hoverInfo.screen.x}px, ${hoverInfo.screen.y}px)`,
             }}
           />
           {activeSnapEdge !== 0 && (
             <div
-              className="pointer-events-none absolute left-0 top-0 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-2 py-0.5 text-[11px] font-medium text-[#dae2fd]"
+              className="liquid-glass-capsule pointer-events-none absolute left-0 top-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[var(--on-surface)]"
               style={{
                 transform: `translate(${hoverInfo.screen.x + 14}px, ${Math.max(
                   hoverInfo.screen.y - 26,

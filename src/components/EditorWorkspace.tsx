@@ -29,7 +29,10 @@ import {
   Save,
   FileUp,
   ClipboardPaste,
+  Sun,
+  Moon,
 } from 'lucide-react';
+import type { GlassTheme } from '../App';
 import type {
   ActiveTool,
   AnnotationKind,
@@ -101,6 +104,8 @@ const PRESET_WIDTHS = [1.5, 3, 5, 8];
 
 interface EditorWorkspaceProps {
   project: ProjectRecord;
+  glassTheme: GlassTheme;
+  onToggleGlassTheme: () => void;
   onBack: () => void;
   onProjectUpdated: (updated: ProjectRecord) => void;
   onToggleLanguage: (next: Language) => void;
@@ -108,6 +113,8 @@ interface EditorWorkspaceProps {
 
 export function EditorWorkspace({
   project,
+  glassTheme,
+  onToggleGlassTheme,
   onBack,
   onProjectUpdated,
   onToggleLanguage,
@@ -347,7 +354,7 @@ export function EditorWorkspace({
 
   const fitToScreen = useCallback(
     (wPt = pageSize.widthPt, hPt = pageSize.heightPt) => {
-      const next = computeFitViewport(wPt, hPt, containerSize.width, containerSize.height, 28);
+      const next = computeFitViewport(wPt, hPt, containerSize.width, containerSize.height, 84);
       setViewport(next);
     },
     [containerSize.width, containerSize.height, pageSize.widthPt, pageSize.heightPt]
@@ -362,7 +369,7 @@ export function EditorWorkspace({
           size.heightPt,
           containerSize.width,
           containerSize.height,
-          28
+          84
         );
         setViewport(next);
         setHasFittedPage(currentPage);
@@ -1174,36 +1181,111 @@ export function EditorWorkspace({
     : t('editor.scaleUnset');
 
   return (
-    <div className="safe-area-top safe-area-bottom safe-area-x flex h-full w-full flex-col bg-[#0b1326] text-[#dae2fd]">
-      {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#475569]/70 bg-[#0b1326] px-3 py-2">
-        <div className="flex items-center gap-2">
+    <div className="safe-area-top safe-area-bottom safe-area-x relative h-full w-full overflow-hidden bg-[var(--surface)] text-[var(--on-surface)] transition-colors duration-200">
+      {/* Full-Bleed Edge-to-Edge Viewport Canvas */}
+      <div className="absolute inset-0">
+        {pdfDoc ? (
+          <PdfCanvasViewport
+            pdfDoc={pdfDoc}
+            pageNumber={currentPage}
+            viewport={viewport}
+            ocgVisibility={pageConfig.ocgVisibility}
+            baseOpacity={pageConfig.baseOpacity}
+            fingerDrawMode={fingerDrawMode}
+            orthoSnapEnabled={orthoSnapEnabled}
+            activeTool={activeTool}
+            eraserMode={eraserMode}
+            strokeColor={strokeColor}
+            strokeWidthPt={strokeWidthPt}
+            layers={customLayers}
+            activeLayer={activeLayer}
+            annotations={annotations}
+            countGroups={countGroups}
+            activeCountGroup={activeCountGroup}
+            timeFilter={timeFilter}
+            selectedAnnotationId={selectedAnnotationId}
+            calibration={pageConfig.calibration}
+            calibrationPick={calibPick}
+            alignPick={alignPick}
+            ruler={ruler}
+            onRulerChange={setRuler}
+            onViewportChange={setViewport}
+            onPageSizeKnown={handlePageSizeKnown}
+            onContainerResize={setContainerSize}
+            onCreateAnnotation={handleCreateAnnotation}
+            onMoveAnnotation={handleMoveAnnotation}
+            onEraseHit={handleEraseHit}
+            onErasePathSplit={handleErasePathSplit}
+            onSelectAnnotation={(annId) => {
+              setSelectedAnnotationId(annId);
+              if (annId) {
+                setDrawerOpen(true);
+                setDrawerTab('time');
+              }
+            }}
+            onBlockedAction={(reason) => {
+              if (!activeLayer) return;
+              setStatusToast({
+                kind: 'error',
+                text:
+                  reason === 'locked'
+                    ? t('editor.blockedLocked', { name: activeLayer.name })
+                    : t('editor.blockedHidden', { name: activeLayer.name }),
+                actionLabel:
+                  reason === 'locked' ? t('editor.unlockNow') : t('editor.showNow'),
+                onAction: () => {
+                  if (reason === 'locked') handleToggleLayerLocked(activeLayer.id);
+                  else handleToggleLayerVisible(activeLayer.id);
+                },
+              });
+            }}
+            onCalibrationPointTap={handleCalibrationPointTap}
+            onCalibrationDynamicSubmit={(idx, len, unit) =>
+              void handleCalibrationDynamicSubmit(idx, len, unit)
+            }
+            onCalibrationDynamicDiscard={handleCalibrationDynamicDiscard}
+            onAlignPointTap={handleAlignPointTap}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center text-sm text-[var(--on-surface-muted)]">
+            Loading PDF...
+          </div>
+        )}
+      </div>
+
+      {/* Top Floating Liquid Glass 3-Capsule Toolbar */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 lg:flex-nowrap">
+        {/* Left Capsule: Back + Project Name */}
+        <div className="liquid-glass-capsule pointer-events-auto flex h-11 min-w-0 items-center gap-2 rounded-full px-1.5 pr-3.5">
           <button
             type="button"
+            title={t('common.backToBookshelf')}
             onClick={onBack}
-            className="inline-flex h-10 items-center gap-1.5 rounded-[8px] border border-[#475569] bg-[#111c36] px-3 text-sm font-medium text-[#dae2fd] hover:bg-[#172442]"
+            className="liquid-glass-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">{t('common.backToBookshelf')}</span>
+            <span className="hidden 2xl:inline">{t('common.backToBookshelf')}</span>
           </button>
 
-          <div className="max-w-[150px] sm:max-w-[210px]">
-            <div className="truncate text-sm font-semibold text-[#dae2fd]">{project.name}</div>
-            <div className="truncate text-[11px] text-[#93a3c8]">
+          <div className="min-w-0 max-w-[130px] sm:max-w-[175px]">
+            <div className="truncate text-xs font-semibold text-[var(--on-surface)]">
+              {project.name}
+            </div>
+            <div className="truncate text-[10px] text-[var(--on-surface-muted)]">
               {activeLayer ? activeLayer.name : ''} ·{' '}
               {fingerDrawMode ? t('editor.fingerHint') : t('editor.pencilHint')}
             </div>
           </div>
         </div>
 
-        {/* Undo/Redo + Page Navigation + Scale Calibration */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Center Capsule: Undo/Redo + Page Navigation + Zoom + Scale Calibration */}
+        <div className="liquid-glass-capsule pointer-events-auto flex h-11 shrink-0 items-center gap-1 rounded-full px-1.5">
           <button
             type="button"
             disabled={undoStack.length === 0}
             title={t('editor.undo')}
             onClick={handleUndo}
-            className="inline-flex h-10 w-9 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd] disabled:opacity-35"
+            className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
             <Undo2 className="h-4 w-4" />
           </button>
@@ -1212,35 +1294,39 @@ export function EditorWorkspace({
             disabled={redoStack.length === 0}
             title={t('editor.redo')}
             onClick={handleRedo}
-            className="inline-flex h-10 w-9 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd] disabled:opacity-35"
+            className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
             <Redo2 className="h-4 w-4" />
           </button>
+
+          <div className="mx-0.5 h-5 w-px bg-[var(--glass-divider)]" />
 
           <button
             type="button"
             disabled={currentPage <= 1}
             onClick={() => goToPage(currentPage - 1)}
-            className="inline-flex h-10 w-9 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] disabled:opacity-40"
+            className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 py-2 text-xs font-medium">
+          <span className="tabular-nums px-1 text-xs font-medium text-[var(--on-surface)]">
             {t('editor.pageOf', { current: currentPage, total: project.pageCount })}
           </span>
           <button
             type="button"
             disabled={currentPage >= project.pageCount}
             onClick={() => goToPage(currentPage + 1)}
-            className="inline-flex h-10 w-9 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] disabled:opacity-40"
+            className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
 
+          <div className="mx-0.5 h-5 w-px bg-[var(--glass-divider)]" />
+
           <button
             type="button"
             onClick={() => fitToScreen()}
-            className="inline-flex h-10 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs font-medium"
+            className="liquid-glass-btn tabular-nums inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
             <Maximize2 className="h-3.5 w-3.5" />
             <span>{Math.round(viewport.zoom * 100)}%</span>
@@ -1250,10 +1336,10 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={() => setCalibModalOpen(true)}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium ${
+            className={`tabular-nums inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors ${
               pageConfig.calibration
-                ? 'border-[#2665fd] bg-[#2665fd]/20 text-[#dae2fd]'
-                : 'border-[#ffb4ab]/60 bg-[#111c36] text-[#ffb4ab]'
+                ? 'liquid-glass-btn-active'
+                : 'border-[var(--warning)]/55 bg-[#f59e0b]/12 text-[var(--warning-text)] hover:bg-[#f59e0b]/22'
             }`}
           >
             <Crosshair className="h-3.5 w-3.5" />
@@ -1261,43 +1347,41 @@ export function EditorWorkspace({
           </button>
         </div>
 
-        {/* Right Actions */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Right Capsule: Actions, Theme Switcher & Drawer Toggle */}
+        <div className="liquid-glass-capsule pointer-events-auto flex h-11 shrink-0 items-center gap-1 rounded-full px-1.5">
           {hasClipboard && (
             <button
               type="button"
               onClick={handlePasteInPlace}
-              className="inline-flex h-10 items-center gap-1.5 rounded-[8px] border border-[#2665fd] bg-[#2665fd]/20 px-2.5 text-xs font-medium text-[#dae2fd]"
+              className="liquid-glass-btn-active inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
             >
-              <ClipboardPaste className="h-3.5 w-3.5 text-[#2665fd]" />
-              {t('editor.pasteInPlace')}
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">{t('editor.pasteInPlace')}</span>
             </button>
           )}
 
           <button
             type="button"
+            title={t('editor.orthoSnap')}
             onClick={() => setOrthoSnapEnabled((prev) => !prev)}
-            className={`inline-flex h-10 items-center gap-1 rounded-[8px] border px-2.5 text-xs font-medium ${
-              orthoSnapEnabled
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
+              orthoSnapEnabled ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
             }`}
           >
             <Compass className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{t('editor.orthoSnap')}</span>
+            <span className="hidden 2xl:inline">{t('editor.orthoSnap')}</span>
           </button>
 
           <button
             type="button"
+            title={fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             onClick={() => setFingerDrawMode((prev) => !prev)}
-            className={`inline-flex h-10 items-center gap-1 rounded-[8px] border px-2.5 text-xs font-medium ${
-              fingerDrawMode
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
+              fingerDrawMode ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
             }`}
           >
-            <Hand className="h-4 w-4" />
-            <span className="hidden xl:inline">
+            <Hand className="h-3.5 w-3.5" />
+            <span className="hidden 2xl:inline">
               {fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             </span>
           </button>
@@ -1306,10 +1390,10 @@ export function EditorWorkspace({
             type="button"
             onClick={() => replacePdfInputRef.current?.click()}
             title={t('editor.replacePdf')}
-            className="inline-flex h-10 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs font-medium text-[#dae2fd] hover:bg-[#172442]"
+            className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
             <FileUp className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">{t('editor.replacePdf')}</span>
+            <span className="hidden 2xl:inline">{t('editor.replacePdf')}</span>
           </button>
           <input
             ref={replacePdfInputRef}
@@ -1322,7 +1406,7 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={() => setSaveAsModalOpen(true)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-[8px] bg-[#2665fd] px-3 text-xs font-medium text-white hover:bg-[#1d54dc]"
+            className="liquid-glass-cta inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
           >
             <Save className="h-3.5 w-3.5" />
             {t('editor.saveAs')}
@@ -1330,8 +1414,21 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            onClick={onToggleGlassTheme}
+            title={glassTheme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+            className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
+          >
+            {glassTheme === 'dark' ? (
+              <Sun className="h-3.5 w-3.5 text-[var(--warning)]" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-[var(--on-surface)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
-            className="inline-flex h-10 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs font-medium"
+            className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
             <Languages className="h-3.5 w-3.5" />
             {t('common.language')}
@@ -1340,10 +1437,8 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={() => setDrawerOpen((prev) => !prev)}
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-[8px] border ${
-              drawerOpen
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${
+              drawerOpen ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
             }`}
           >
             <PanelRight className="h-4 w-4" />
@@ -1351,311 +1446,241 @@ export function EditorWorkspace({
         </div>
       </header>
 
-      {/* Main Workspace */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Tool Dock */}
-        <div className="z-20 flex w-16 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-[#475569]/60 bg-[#111c36] py-2">
-          {toolButtons.map((tool) => {
-            const Icon = tool.icon;
-            const active = activeTool === tool.id;
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                title={tool.title}
-                onClick={() => {
-                  setActiveTool(tool.id);
-                  if (tool.id !== 'select') setSelectedAnnotationId(null);
-                  if (tool.id === 'count' || tool.id === 'measure') {
-                    setDrawerOpen(true);
-                    setDrawerTab('measure');
-                  }
-                }}
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
-                  active
-                    ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                    : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-              </button>
-            );
-          })}
-
-          <div className="my-0.5 h-px w-8 bg-[#475569]/60" />
-
-          <button
-            type="button"
-            title={t('editor.toolRuler')}
-            onClick={handleToggleRuler}
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
-              ruler.visible
-                ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
-            }`}
-          >
-            <Ruler className="h-4 w-4" />
-          </button>
-
-          <div className="my-0.5 h-px w-8 bg-[#475569]/60" />
-
-          <div className="grid grid-cols-2 gap-1 px-1">
-            {PRESET_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={c}
-                onClick={() => setStrokeColor(c)}
-                className={`h-4 w-4 rounded-[8px] border ${
-                  strokeColor === c ? 'border-white ring-1 ring-[#2665fd]' : 'border-[#475569]'
-                }`}
-                style={{ backgroundColor: c }}
-              />
-            ))}
-          </div>
-
-          <div className="flex flex-col gap-1 pt-0.5">
-            {PRESET_WIDTHS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setStrokeWidthPt(w)}
-                className={`flex h-6 w-10 items-center justify-center rounded-[8px] border text-[10px] font-medium ${
-                  strokeWidthPt === w
-                    ? 'border-[#2665fd] bg-[#2665fd]/25 text-[#dae2fd]'
-                    : 'border-[#475569] bg-[#0b1326] text-[#93a3c8]'
-                }`}
-              >
-                {w}pt
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Viewport Canvas */}
-        <div className="relative min-w-0 flex-1">
-          {pdfDoc ? (
-            <PdfCanvasViewport
-              pdfDoc={pdfDoc}
-              pageNumber={currentPage}
-              viewport={viewport}
-              ocgVisibility={pageConfig.ocgVisibility}
-              baseOpacity={pageConfig.baseOpacity}
-              fingerDrawMode={fingerDrawMode}
-              orthoSnapEnabled={orthoSnapEnabled}
-              activeTool={activeTool}
-              eraserMode={eraserMode}
-              strokeColor={strokeColor}
-              strokeWidthPt={strokeWidthPt}
-              layers={customLayers}
-              activeLayer={activeLayer}
-              annotations={annotations}
-              countGroups={countGroups}
-              activeCountGroup={activeCountGroup}
-              timeFilter={timeFilter}
-              selectedAnnotationId={selectedAnnotationId}
-              calibration={pageConfig.calibration}
-              calibrationPick={calibPick}
-              alignPick={alignPick}
-              ruler={ruler}
-              onRulerChange={setRuler}
-              onViewportChange={setViewport}
-              onPageSizeKnown={handlePageSizeKnown}
-              onContainerResize={setContainerSize}
-              onCreateAnnotation={handleCreateAnnotation}
-              onMoveAnnotation={handleMoveAnnotation}
-              onEraseHit={handleEraseHit}
-              onErasePathSplit={handleErasePathSplit}
-              onSelectAnnotation={(annId) => {
-                setSelectedAnnotationId(annId);
-                if (annId) {
+      {/* Left Floating Vertical Liquid Glass Tool Dock */}
+      <div className="liquid-glass-capsule absolute bottom-3.5 left-3.5 top-[72px] z-20 flex w-14 flex-col items-center gap-1.5 overflow-y-auto rounded-[28px] py-2.5">
+        {toolButtons.map((tool) => {
+          const Icon = tool.icon;
+          const active = activeTool === tool.id;
+          return (
+            <button
+              key={tool.id}
+              type="button"
+              title={tool.title}
+              onClick={() => {
+                setActiveTool(tool.id);
+                if (tool.id !== 'select') setSelectedAnnotationId(null);
+                if (tool.id === 'count' || tool.id === 'measure') {
                   setDrawerOpen(true);
-                  setDrawerTab('time');
+                  setDrawerTab('measure');
                 }
               }}
-              onBlockedAction={(reason) => {
-                if (!activeLayer) return;
-                setStatusToast({
-                  kind: 'error',
-                  text:
-                    reason === 'locked'
-                      ? t('editor.blockedLocked', { name: activeLayer.name })
-                      : t('editor.blockedHidden', { name: activeLayer.name }),
-                  actionLabel:
-                    reason === 'locked' ? t('editor.unlockNow') : t('editor.showNow'),
-                  onAction: () => {
-                    if (reason === 'locked') handleToggleLayerLocked(activeLayer.id);
-                    else handleToggleLayerVisible(activeLayer.id);
-                  },
-                });
-              }}
-              onCalibrationPointTap={handleCalibrationPointTap}
-              onCalibrationDynamicSubmit={(idx, len, unit) =>
-                void handleCalibrationDynamicSubmit(idx, len, unit)
-              }
-              onCalibrationDynamicDiscard={handleCalibrationDynamicDiscard}
-              onAlignPointTap={handleAlignPointTap}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center text-sm text-[#93a3c8]">
-              Loading PDF...
-            </div>
-          )}
-
-          {/* Eraser Mode Sub-bar (Whole Object vs Path Eraser) */}
-          {activeTool === 'eraser' && !calibPick && !alignPick && (
-            <div className="absolute left-3 top-3 z-30 flex items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36]/95 p-1">
-              <button
-                type="button"
-                onClick={() => setEraserMode('object')}
-                className={`h-7 rounded-[8px] px-2.5 text-xs font-medium ${
-                  eraserMode === 'object'
-                    ? 'bg-[#2665fd] text-white'
-                    : 'text-[#dae2fd] hover:bg-[#172442]'
-                }`}
-              >
-                {t('editor.eraserObject')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEraserMode('path')}
-                className={`h-7 rounded-[8px] px-2.5 text-xs font-medium ${
-                  eraserMode === 'path'
-                    ? 'bg-[#2665fd] text-white'
-                    : 'text-[#dae2fd] hover:bg-[#172442]'
-                }`}
-              >
-                {t('editor.eraserPath')}
-              </button>
-            </div>
-          )}
-
-          {/* Calibration Picking Instruction Banner */}
-          {calibPick && (
-            <div className="absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-3 rounded-[8px] border border-[#2665fd] bg-[#111c36] px-4 py-2 text-xs text-[#dae2fd]">
-              <Crosshair className="h-4 w-4 text-[#2665fd]" />
-              <span>
-                {t('editor.pickingCalibBanner', {
-                  line: calibPick.targetLineIndex + 1,
-                  total: calibPick.mode === 'six-point' ? 3 : 1,
-                  step: calibPick.pendingStart ? t('editor.pickingEnd') : t('editor.pickingStart'),
-                })}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setCalibPick(null);
-                  setCalibModalOpen(true);
-                }}
-                className="rounded-[8px] border border-[#475569] bg-[#0b1326] px-2.5 py-1 text-xs"
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-          )}
-
-          {/* Alignment Picking Instruction Banner */}
-          {alignPick && (
-            <div className="absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-3 rounded-[8px] border border-[#facc15] bg-[#111c36] px-4 py-2 text-xs text-[#dae2fd]">
-              <Crosshair className="h-4 w-4 text-[#facc15]" />
-              <span>
-                {t('editor.pickingAlignBanner', {
-                  current: alignPick.points.length + 1,
-                  total: alignPick.mode === '1pt' ? 1 : 2,
-                })}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAlignPick(null);
-                  setCopyLayerOpen(true);
-                }}
-                className="rounded-[8px] border border-[#475569] bg-[#0b1326] px-2.5 py-1 text-xs"
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-          )}
-
-          {/* Status / Error Toast */}
-          {statusToast && (
-            <div
-              className={`absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-3 rounded-[8px] border bg-[#111c36] px-4 py-2.5 text-xs ${
-                statusToast.kind === 'error'
-                  ? 'border-[#ffb4ab] text-[#ffb4ab]'
-                  : 'border-[#2665fd] text-[#dae2fd]'
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
+                active
+                  ? 'liquid-glass-btn-active'
+                  : 'border border-transparent text-[var(--on-surface)] opacity-85 hover:border-[var(--glass-btn-border)] hover:bg-[var(--glass-btn-hover)] hover:opacity-100'
               }`}
             >
-              {statusToast.kind === 'error' && <AlertTriangle className="h-4 w-4 shrink-0" />}
-              <span>{statusToast.text}</span>
-              {statusToast.actionLabel && statusToast.onAction && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    statusToast.onAction?.();
-                    setStatusToast(null);
-                  }}
-                  className={`shrink-0 rounded-[8px] border px-2.5 py-1 font-medium ${
-                    statusToast.kind === 'error'
-                      ? 'border-[#ffb4ab] bg-[#ffb4ab]/15 text-[#ffb4ab]'
-                      : 'border-[#2665fd] bg-[#2665fd]/20 text-[#dae2fd]'
-                  }`}
-                >
-                  {statusToast.actionLabel}
-                </button>
-              )}
-            </div>
-          )}
+              <Icon className="h-4 w-4" />
+            </button>
+          );
+        })}
+
+        <div className="my-0.5 h-px w-7 shrink-0 bg-[var(--glass-divider)]" />
+
+        <button
+          type="button"
+          title={t('editor.toolRuler')}
+          onClick={handleToggleRuler}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
+            ruler.visible
+              ? 'liquid-glass-btn-active'
+              : 'border border-transparent text-[var(--on-surface)] opacity-85 hover:border-[var(--glass-btn-border)] hover:bg-[var(--glass-btn-hover)] hover:opacity-100'
+          }`}
+        >
+          <Ruler className="h-4 w-4" />
+        </button>
+
+        <div className="my-0.5 h-px w-7 shrink-0 bg-[var(--glass-divider)]" />
+
+        <div className="grid shrink-0 grid-cols-2 gap-1.5 px-1">
+          {PRESET_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={c}
+              onClick={() => setStrokeColor(c)}
+              className={`h-4 w-4 rounded-full border transition-transform ${
+                strokeColor === c
+                  ? 'scale-110 border-[var(--on-surface)] ring-2 ring-[var(--primary)]/70'
+                  : 'border-[var(--glass-btn-border)] hover:scale-105'
+              }`}
+              style={{ backgroundColor: c }}
+            />
+          ))}
         </div>
 
-        {/* Right Side Drawer */}
-        {drawerOpen && (
-          <SideDrawer
-            activeTab={drawerTab}
-            onTabChange={setDrawerTab}
-            ocgLayers={ocgLayers}
-            ocgVisibility={pageConfig.ocgVisibility}
-            onToggleOcgLayer={handleToggleOcgLayer}
-            onResetOcgLayers={handleResetOcgLayers}
-            baseOpacity={pageConfig.baseOpacity}
-            onBaseOpacityChange={handleBaseOpacityChange}
-            customLayers={customLayers}
-            activeLayerId={activeLayerId}
-            onSelectActiveLayer={setActiveLayerId}
-            onCreateLayer={handleCreateLayer}
-            onToggleLayerVisible={handleToggleLayerVisible}
-            onToggleLayerLocked={handleToggleLayerLocked}
-            onRenameLayer={handleRenameLayer}
-            onChangeLayerOpacity={handleChangeLayerOpacity}
-            onMoveLayer={handleMoveLayer}
-            onDeleteLayer={handleDeleteLayer}
-            onOpenCopyLayerModal={() => setCopyLayerOpen(true)}
-            pageAnnotations={annotations}
-            allProjectAnnotations={allProjectAnnotations}
-            calibration={pageConfig.calibration}
-            countGroups={countGroups}
-            activeCountGroupId={activeCountGroupId}
-            onSelectCountGroup={setActiveCountGroupId}
-            onCreateCountGroup={handleCreateCountGroup}
-            onDeleteCountGroup={handleDeleteCountGroup}
-            timeFilter={timeFilter}
-            onTimeFilterChange={setTimeFilter}
-            selectedAnnotation={selectedAnnotation}
-            onUpdateAnnotationPeriod={handleUpdateAnnotationPeriod}
-            onTransferAnnotationLayer={handleTransferAnnotationLayer}
-            onCopySelectedAnnotation={handleCopySelectedAnnotation}
-            onDeleteAnnotationById={handleEraseHit}
-            pageCount={project.pageCount}
-            currentPage={currentPage}
-            onSelectPage={goToPage}
-            versionNodes={versionNodes}
-            activeVersionNodeId={project.activeVersionNodeId}
-            onCreateCheckpoint={(lbl) => void handleCreateCheckpoint(lbl)}
-            onCheckoutVersion={(id) => void handleCheckoutVersion(id)}
-            onSaveBranchAsProject={(id) => void handleSaveBranchAsProject(id)}
-          />
-        )}
+        <div className="flex shrink-0 flex-col gap-1 pt-0.5">
+          {PRESET_WIDTHS.map((w) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => setStrokeWidthPt(w)}
+              className={`tabular-nums flex h-6 w-10 items-center justify-center rounded-full text-[10px] font-medium ${
+                strokeWidthPt === w
+                  ? 'liquid-glass-btn-active'
+                  : 'liquid-glass-btn text-[var(--on-surface-muted)]'
+              }`}
+            >
+              {w}pt
+            </button>
+          ))}
+        </div>
       </div>
+
+      {/* Eraser Mode Floating Sub-bar */}
+      {activeTool === 'eraser' && !calibPick && !alignPick && (
+        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
+          <button
+            type="button"
+            onClick={() => setEraserMode('object')}
+            className={`h-7 rounded-full px-3 text-xs font-medium ${
+              eraserMode === 'object'
+                ? 'liquid-glass-btn-active'
+                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+            }`}
+          >
+            {t('editor.eraserObject')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEraserMode('path')}
+            className={`h-7 rounded-full px-3 text-xs font-medium ${
+              eraserMode === 'path'
+                ? 'liquid-glass-btn-active'
+                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+            }`}
+          >
+            {t('editor.eraserPath')}
+          </button>
+        </div>
+      )}
+
+      {/* Calibration Picking Instruction Banner */}
+      {calibPick && (
+        <div className="liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--primary)]/50 px-4 py-2 text-xs text-[var(--on-surface)]">
+          <Crosshair className="h-4 w-4 text-[var(--accent-text)]" />
+          <span>
+            {t('editor.pickingCalibBanner', {
+              line: calibPick.targetLineIndex + 1,
+              total: calibPick.mode === 'six-point' ? 3 : 1,
+              step: calibPick.pendingStart ? t('editor.pickingEnd') : t('editor.pickingStart'),
+            })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setCalibPick(null);
+              setCalibModalOpen(true);
+            }}
+            className="liquid-glass-btn rounded-full px-3 py-1 text-xs font-medium"
+          >
+            {t('common.cancel')}
+          </button>
+        </div>
+      )}
+
+      {/* Alignment Picking Instruction Banner */}
+      {alignPick && (
+        <div className="liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--warning)]/55 px-4 py-2 text-xs text-[var(--on-surface)]">
+          <Crosshair className="h-4 w-4 text-[var(--warning)]" />
+          <span>
+            {t('editor.pickingAlignBanner', {
+              current: alignPick.points.length + 1,
+              total: alignPick.mode === '1pt' ? 1 : 2,
+            })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setAlignPick(null);
+              setCopyLayerOpen(true);
+            }}
+            className="liquid-glass-btn rounded-full px-3 py-1 text-xs font-medium"
+          >
+            {t('common.cancel')}
+          </button>
+        </div>
+      )}
+
+      {/* Status / Error Toast */}
+      {statusToast && (
+        <div
+          className={`liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full px-4 py-2 text-xs ${
+            statusToast.kind === 'error'
+              ? 'border-[var(--error)]/60 text-[var(--error-text)]'
+              : 'border-[var(--primary)]/50 text-[var(--on-surface)]'
+          }`}
+        >
+          {statusToast.kind === 'error' && (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--error)]" />
+          )}
+          <span>{statusToast.text}</span>
+          {statusToast.actionLabel && statusToast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                statusToast.onAction?.();
+                setStatusToast(null);
+              }}
+              className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium ${
+                statusToast.kind === 'error'
+                  ? 'border-[var(--error)]/60 bg-[#fb7185]/18 text-[var(--error-text)]'
+                  : 'liquid-glass-btn-active'
+              }`}
+            >
+              {statusToast.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Right Floating Liquid Glass Inspector Sheet */}
+      {drawerOpen && (
+        <SideDrawer
+          activeTab={drawerTab}
+          onTabChange={setDrawerTab}
+          ocgLayers={ocgLayers}
+          ocgVisibility={pageConfig.ocgVisibility}
+          onToggleOcgLayer={handleToggleOcgLayer}
+          onResetOcgLayers={handleResetOcgLayers}
+          baseOpacity={pageConfig.baseOpacity}
+          onBaseOpacityChange={handleBaseOpacityChange}
+          customLayers={customLayers}
+          activeLayerId={activeLayerId}
+          onSelectActiveLayer={setActiveLayerId}
+          onCreateLayer={handleCreateLayer}
+          onToggleLayerVisible={handleToggleLayerVisible}
+          onToggleLayerLocked={handleToggleLayerLocked}
+          onRenameLayer={handleRenameLayer}
+          onChangeLayerOpacity={handleChangeLayerOpacity}
+          onMoveLayer={handleMoveLayer}
+          onDeleteLayer={handleDeleteLayer}
+          onOpenCopyLayerModal={() => setCopyLayerOpen(true)}
+          pageAnnotations={annotations}
+          allProjectAnnotations={allProjectAnnotations}
+          calibration={pageConfig.calibration}
+          countGroups={countGroups}
+          activeCountGroupId={activeCountGroupId}
+          onSelectCountGroup={setActiveCountGroupId}
+          onCreateCountGroup={handleCreateCountGroup}
+          onDeleteCountGroup={handleDeleteCountGroup}
+          timeFilter={timeFilter}
+          onTimeFilterChange={setTimeFilter}
+          selectedAnnotation={selectedAnnotation}
+          onUpdateAnnotationPeriod={handleUpdateAnnotationPeriod}
+          onTransferAnnotationLayer={handleTransferAnnotationLayer}
+          onCopySelectedAnnotation={handleCopySelectedAnnotation}
+          onDeleteAnnotationById={handleEraseHit}
+          pageCount={project.pageCount}
+          currentPage={currentPage}
+          onSelectPage={goToPage}
+          versionNodes={versionNodes}
+          activeVersionNodeId={project.activeVersionNodeId}
+          onCreateCheckpoint={(lbl) => void handleCreateCheckpoint(lbl)}
+          onCheckoutVersion={(id) => void handleCheckoutVersion(id)}
+          onSaveBranchAsProject={(id) => void handleSaveBranchAsProject(id)}
+        />
+      )}
 
       {/* Modals */}
       <CalibrationModal

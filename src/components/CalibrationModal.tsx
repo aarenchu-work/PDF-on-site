@@ -198,55 +198,60 @@ export function CalibrationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-[8px] border border-[#475569] bg-[#111c36] text-[#dae2fd]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+      style={{ backgroundColor: 'var(--glass-modal-backdrop)' }}
+    >
+      <div className="liquid-glass-sheet flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-[26px] text-[var(--on-surface)]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#475569]/70 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-[var(--glass-divider)] px-5 py-3.5">
           <div>
             <h2 className="text-base font-semibold">{t('calibration.title')}</h2>
-            <p className="text-xs text-[#93a3c8]">{t('calibration.subtitle')}</p>
+            <p className="text-xs text-[var(--on-surface-muted)]">{t('calibration.subtitle')}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326] text-[#dae2fd]"
+            className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 border-b border-[#475569]/60 p-3">
-          {(
-            [
-              { id: 'six-point', label: t('calibration.modeSixPoint') },
-              { id: 'two-point', label: t('calibration.modeTwoPoint') },
-              { id: 'preset', label: t('calibration.modePreset') },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setTab(item.id);
-                setErrorMsg(null);
-              }}
-              className={`h-9 rounded-[8px] border px-2 text-xs font-medium ${
-                tab === item.id
-                  ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                  : 'border-[#475569] bg-[#0b1326] text-[#dae2fd] hover:bg-[#172442]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="border-b border-[var(--glass-divider)] px-4 py-2.5">
+          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+            {(
+              [
+                { id: 'six-point', label: t('calibration.modeSixPoint') },
+                { id: 'two-point', label: t('calibration.modeTwoPoint') },
+                { id: 'preset', label: t('calibration.modePreset') },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setErrorMsg(null);
+                }}
+                className={`h-8 rounded-xl px-2 text-xs font-medium ${
+                  tab === item.id
+                    ? 'liquid-glass-btn-active'
+                    : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)] hover:text-[var(--on-surface)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {/* Display Unit */}
-          <div className="flex items-center justify-between rounded-[8px] border border-[#475569] bg-[#0b1326] px-3 py-2.5">
-            <span className="text-xs font-medium text-[#dae2fd]">
+          <div className="liquid-glass-card flex items-center justify-between rounded-2xl px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--on-surface)]">
               {t('calibration.displayUnitLabel')}
             </span>
             <div className="flex gap-1">
@@ -255,10 +260,10 @@ export function CalibrationModal({
                   key={u}
                   type="button"
                   onClick={() => setDisplayUnit(u)}
-                  className={`h-7 rounded-[8px] border px-2 text-xs font-medium ${
+                  className={`h-7 rounded-full px-2.5 text-xs font-medium ${
                     displayUnit === u
-                      ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                      : 'border-[#475569] bg-[#111c36] text-[#93a3c8]'
+                      ? 'liquid-glass-btn-active'
+                      : 'liquid-glass-btn text-[var(--on-surface-muted)]'
                   }`}
                 >
                   {u}
@@ -268,8 +273,8 @@ export function CalibrationModal({
           </div>
 
           {tab === 'preset' ? (
-            <div className="space-y-3 rounded-[8px] border border-[#475569] bg-[#0b1326] p-3">
-              <div className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+            <div className="liquid-glass-card space-y-3 rounded-2xl p-3.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
                 {t('calibration.presetGridLabel')}
               </div>
               <div className="grid grid-cols-4 gap-2">
@@ -281,10 +286,8 @@ export function CalibrationModal({
                       setPresetDenom(d);
                       setCustomDenom(String(d));
                     }}
-                    className={`h-9 rounded-[8px] border text-xs font-semibold ${
-                      Number(customDenom) === d
-                        ? 'border-[#2665fd] bg-[#2665fd] text-white'
-                        : 'border-[#475569] bg-[#111c36] text-[#dae2fd]'
+                    className={`tabular-nums h-9 rounded-xl text-xs font-semibold ${
+                      Number(customDenom) === d ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
                     }`}
                   >
                     1:{d}
@@ -293,21 +296,20 @@ export function CalibrationModal({
               </div>
 
               <div className="flex items-center gap-2 pt-1">
-                <span className="text-xs text-[#93a3c8]">1 :</span>
+                <span className="text-xs text-[var(--on-surface-muted)]">1 :</span>
                 <input
                   type="number"
                   min={1}
                   value={customDenom}
                   onChange={(e) => setCustomDenom(e.target.value)}
-                  className="h-9 w-32 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-sm text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                  className="liquid-glass-input tabular-nums h-9 w-32 rounded-xl px-3 text-sm"
                 />
               </div>
             </div>
           ) : (
             <div className="space-y-2.5">
-              {/* Primary Action: Launch AutoCAD-style interactive picking */}
-              <div className="rounded-[8px] border border-[#2665fd]/70 bg-[#0b1326] p-3">
-                <p className="text-xs text-[#93a3c8]">
+              <div className="liquid-glass-card rounded-2xl p-3.5">
+                <p className="text-xs text-[var(--on-surface-muted)]">
                   {tab === 'six-point'
                     ? t('calibration.sixPointHint')
                     : t('calibration.twoPointHint')}
@@ -316,7 +318,7 @@ export function CalibrationModal({
                   <button
                     type="button"
                     onClick={() => onStartPicking(tab, 0, displayUnit)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[#2665fd] px-3.5 text-xs font-medium text-white"
+                    className="liquid-glass-cta inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
                   >
                     <Crosshair className="h-3.5 w-3.5" />
                     {t('calibration.startPickingBtn')}
@@ -327,7 +329,7 @@ export function CalibrationModal({
                       onResetPicking();
                       setLengths(['', '', '']);
                     }}
-                    className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-[11px] text-[#93a3c8] hover:text-[#dae2fd]"
+                    className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-3 text-[11px] text-[var(--on-surface-muted)]"
                   >
                     <RotateCcw className="h-3 w-3" />
                     {t('calibration.resetPoints')}
@@ -350,21 +352,21 @@ export function CalibrationModal({
                 return (
                   <div
                     key={idx}
-                    className={`rounded-[8px] border bg-[#0b1326] p-3 ${
-                      isHighError ? 'border-[#ffb4ab]' : 'border-[#475569]'
+                    className={`liquid-glass-card rounded-2xl p-3.5 ${
+                      isHighError ? 'border-[var(--error)]/60' : ''
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-[#dae2fd]">
+                        <span className="text-xs font-semibold text-[var(--on-surface)]">
                           {t('calibration.lineLabel', { index: idx + 1 })}
                         </span>
                         {pdfLen !== null ? (
-                          <span className="rounded-[8px] border border-[#475569] px-1.5 py-0.5 text-[10px] text-[#93a3c8]">
+                          <span className="tabular-nums rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2 py-0.5 text-[10px] text-[var(--on-surface-muted)]">
                             {pdfLen.toFixed(1)} pt
                           </span>
                         ) : (
-                          <span className="text-[11px] text-[#93a3c8]">
+                          <span className="text-[11px] text-[var(--on-surface-muted)]">
                             {t('calibration.notPickedYet')}
                           </span>
                         )}
@@ -373,9 +375,9 @@ export function CalibrationModal({
                       <button
                         type="button"
                         onClick={() => onStartPicking(tab, idx, lineUnits[idx])}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-xs font-medium text-[#dae2fd] hover:border-[#2665fd]"
+                        className="liquid-glass-btn inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                       >
-                        <Crosshair className="h-3.5 w-3.5 text-[#2665fd]" />
+                        <Crosshair className="h-3.5 w-3.5 text-[var(--accent-text)]" />
                         {seg
                           ? t('calibration.repickLine')
                           : t('calibration.pickLine')}
@@ -402,7 +404,7 @@ export function CalibrationModal({
                           );
                         }}
                         placeholder="3000"
-                        className="h-9 min-w-0 flex-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2.5 text-sm text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                        className="liquid-glass-input tabular-nums h-9 min-w-0 flex-1 rounded-xl px-3 text-sm"
                       />
                       <select
                         value={lineUnits[idx]}
@@ -418,10 +420,14 @@ export function CalibrationModal({
                             nextU
                           );
                         }}
-                        className="h-9 rounded-[8px] border border-[#475569] bg-[#111c36] px-2 text-xs text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+                        className="liquid-glass-input h-9 rounded-xl px-2.5 text-xs"
                       >
                         {UNITS.map((u) => (
-                          <option key={u} value={u}>
+                          <option
+                            key={u}
+                            value={u}
+                            style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                          >
                             {u}
                           </option>
                         ))}
@@ -430,8 +436,8 @@ export function CalibrationModal({
 
                     {residual && (
                       <div
-                        className={`mt-2 flex items-center justify-between text-[11px] ${
-                          isHighError ? 'text-[#ffb4ab]' : 'text-[#93a3c8]'
+                        className={`tabular-nums mt-2 flex items-center justify-between text-[11px] ${
+                          isHighError ? 'text-[var(--error)]' : 'text-[var(--on-surface-muted)]'
                         }`}
                       >
                         <span>
@@ -455,20 +461,20 @@ export function CalibrationModal({
           {/* Live Calculation Summary */}
           {preview && (
             <div
-              className={`rounded-[8px] border bg-[#0b1326] p-3 ${
+              className={`liquid-glass-card rounded-2xl p-3.5 ${
                 'quality' in preview && preview.quality === 'warning'
-                  ? 'border-[#ffb4ab]'
-                  : 'border-[#2665fd]'
+                  ? 'border-[var(--warning)]/60'
+                  : 'border-[var(--primary)]/50'
               }`}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   {'quality' in preview && preview.quality === 'warning' ? (
-                    <AlertTriangle className="h-4 w-4 text-[#ffb4ab]" />
+                    <AlertTriangle className="h-4 w-4 text-[var(--warning)]" />
                   ) : (
-                    <CheckCircle2 className="h-4 w-4 text-[#2665fd]" />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--success)]" />
                   )}
-                  <span className="text-sm font-semibold">
+                  <span className="tabular-nums text-sm font-semibold">
                     {t('calibration.calculatedRatio', {
                       ratio: preview.equivalentRatio.toFixed(2),
                     })}
@@ -477,8 +483,10 @@ export function CalibrationModal({
                 {'maxDeviationPercent' in preview &&
                   preview.maxDeviationPercent !== undefined && (
                     <span
-                      className={`text-xs font-medium ${
-                        preview.quality === 'warning' ? 'text-[#ffb4ab]' : 'text-[#93a3c8]'
+                      className={`tabular-nums text-xs font-medium ${
+                        preview.quality === 'warning'
+                          ? 'text-[var(--warning)]'
+                          : 'text-[var(--on-surface-muted)]'
                       }`}
                     >
                       ±{preview.maxDeviationPercent.toFixed(2)}%
@@ -489,7 +497,9 @@ export function CalibrationModal({
               {'quality' in preview && preview.quality && (
                 <p
                   className={`mt-1.5 text-xs ${
-                    preview.quality === 'warning' ? 'text-[#ffb4ab]' : 'text-[#93a3c8]'
+                    preview.quality === 'warning'
+                      ? 'text-[var(--warning-text)]'
+                      : 'text-[var(--on-surface-muted)]'
                   }`}
                 >
                   {preview.quality === 'excellent'
@@ -503,7 +513,7 @@ export function CalibrationModal({
               {'xyAnisotropyPercent' in preview &&
                 preview.xyAnisotropyPercent !== undefined &&
                 preview.xyAnisotropyPercent > 1.0 && (
-                  <p className="mt-1 text-[11px] text-[#ffb4ab]">
+                  <p className="mt-1 text-[11px] text-[var(--warning-text)]">
                     {t('calibration.xySkewHint', {
                       pct: preview.xyAnisotropyPercent.toFixed(2),
                     })}
@@ -513,16 +523,16 @@ export function CalibrationModal({
           )}
 
           {errorMsg && (
-            <div className="rounded-[8px] border border-[#ffb4ab] bg-[#ffb4ab]/10 px-3 py-2 text-xs text-[#ffb4ab]">
+            <div className="rounded-2xl border border-[var(--error)]/60 bg-[#fb7185]/15 px-3.5 py-2.5 text-xs text-[var(--error-text)]">
               {errorMsg}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#475569]/70 px-4 py-3">
-          <div className="flex items-center gap-2 text-xs text-[#dae2fd]">
-            <span className="shrink-0 text-[#93a3c8]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--glass-divider)] px-5 py-3.5">
+          <div className="flex items-center gap-2 text-xs text-[var(--on-surface)]">
+            <span className="shrink-0 text-[var(--on-surface-muted)]">
               {t('calibration.applyPagesLabel')}
             </span>
             <input
@@ -531,7 +541,7 @@ export function CalibrationModal({
               onChange={(e) => setPagesInput(e.target.value)}
               title={t('calibration.applyPagesHint', { count: pageCount })}
               placeholder={pageCount > 1 ? `1-${pageCount}` : '1'}
-              className="h-8 w-28 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2 text-xs font-medium text-[#dae2fd] focus:border-[#2665fd] focus:outline-none"
+              className="liquid-glass-input tabular-nums h-8 w-28 rounded-full px-3 text-xs font-medium"
             />
           </div>
 
@@ -539,14 +549,14 @@ export function CalibrationModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-[8px] border border-[#475569] bg-[#0b1326] px-3.5 text-xs font-medium text-[#dae2fd]"
+              className="liquid-glass-btn h-9 rounded-full px-4 text-xs font-medium"
             >
               {t('common.cancel')}
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="h-9 rounded-[8px] bg-[#2665fd] px-4 text-xs font-medium text-white"
+              className="liquid-glass-cta h-9 rounded-full px-5 text-xs font-semibold"
             >
               {t('calibration.applyButton')}
             </button>

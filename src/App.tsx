@@ -8,12 +8,31 @@ import { initCadCore } from './wasm/cadCoreBridge';
 import { Bookshelf } from './components/Bookshelf';
 import { EditorWorkspace } from './components/EditorWorkspace';
 
+export type GlassTheme = 'dark' | 'light';
+
 export function App() {
   const { t, i18n } = useTranslation();
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectRecord | null>(null);
   const [wasmReady, setWasmReady] = useState<boolean>(false);
   const [importing, setImporting] = useState<boolean>(false);
+  const [glassTheme, setGlassTheme] = useState<GlassTheme>(() => {
+    const saved = window.localStorage.getItem('archpdf-glass-theme');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = glassTheme;
+    window.localStorage.setItem('archpdf-glass-theme', glassTheme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', glassTheme === 'light' ? '#eef0f4' : '#0d0d10');
+    }
+  }, [glassTheme]);
+
+  const handleToggleGlassTheme = useCallback(() => {
+    setGlassTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const refreshProjects = useCallback(async () => {
     const list = await listProjects();
@@ -84,6 +103,8 @@ export function App() {
     return (
       <EditorWorkspace
         project={activeProject}
+        glassTheme={glassTheme}
+        onToggleGlassTheme={handleToggleGlassTheme}
         onBack={() => {
           setActiveProject(null);
           void refreshProjects();
@@ -104,6 +125,8 @@ export function App() {
       projects={projects}
       wasmReady={wasmReady}
       importing={importing}
+      glassTheme={glassTheme}
+      onToggleGlassTheme={handleToggleGlassTheme}
       onImportFiles={handleImportFiles}
       onOpenProject={setActiveProject}
       onDuplicateProject={handleDuplicateProject}

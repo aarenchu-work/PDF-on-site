@@ -10,13 +10,18 @@ import {
   Cpu,
   Languages,
   Upload,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import type { Language, ProjectRecord } from '../types/models';
+import type { GlassTheme } from '../App';
 
 interface BookshelfProps {
   projects: ProjectRecord[];
   wasmReady: boolean;
   importing: boolean;
+  glassTheme: GlassTheme;
+  onToggleGlassTheme: () => void;
   onImportFiles: (files: File[]) => void;
   onOpenProject: (project: ProjectRecord) => void;
   onDuplicateProject: (project: ProjectRecord) => void;
@@ -34,6 +39,8 @@ export function Bookshelf({
   projects,
   wasmReady,
   importing,
+  glassTheme,
+  onToggleGlassTheme,
   onImportFiles,
   onOpenProject,
   onDuplicateProject,
@@ -69,7 +76,7 @@ export function Bookshelf({
 
   return (
     <div
-      className="safe-area-top safe-area-bottom safe-area-x relative flex h-full w-full flex-col bg-[#0b1326] text-[#dae2fd]"
+      className="safe-area-top safe-area-bottom safe-area-x relative flex h-full w-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--on-surface)] transition-colors duration-200"
       onDragOver={(e) => {
         e.preventDefault();
         setDragActive(true);
@@ -79,162 +86,215 @@ export function Bookshelf({
       }}
       onDrop={handleDrop}
     >
-      {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#475569]/60 bg-[#0b1326] px-5 py-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36]">
-            <FileText className="h-5 w-5 text-[#2665fd]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-lg font-semibold tracking-tight text-[#dae2fd]">
-                {t('app.title')}
-              </h1>
-              <span className="inline-flex items-center gap-1 rounded-[8px] border border-[#475569] bg-[#111c36] px-2 py-0.5 text-[11px] font-medium text-[#dae2fd]">
-                <Cpu className="h-3 w-3 text-[#2665fd]" />
-                {wasmReady ? t('app.wasmReady') : t('app.wasmFallback')}
-              </span>
+      {/* Subtle achromatic architectural dot grid (zero blue cast) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage: 'radial-gradient(var(--glass-grid-line) 1px, transparent 1px)',
+          backgroundSize: '24px 24px',
+        }}
+      />
+
+      {/* Floating Liquid Glass Header Capsule */}
+      <header className="relative z-10 px-4 pt-3 sm:px-6 sm:pt-4">
+        <div className="liquid-glass-capsule mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 rounded-3xl px-4 py-2.5 sm:rounded-full sm:px-5">
+          <div className="flex items-center gap-3">
+            <div className="liquid-glass-cta flex h-10 w-10 items-center justify-center rounded-full">
+              <FileText className="h-5 w-5" />
             </div>
-            <p className="text-xs text-[#93a3c8]">{t('app.subtitle')}</p>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-semibold tracking-tight text-[var(--on-surface)] sm:text-lg">
+                  {t('app.title')}
+                </h1>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--on-surface)]">
+                  <Cpu className="h-3 w-3 text-[var(--accent-text)]" />
+                  {wasmReady ? t('app.wasmReady') : t('app.wasmFallback')}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--on-surface-muted)]">{t('app.subtitle')}</p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
-            className="inline-flex h-10 items-center gap-1.5 rounded-[8px] border border-[#475569] bg-[#111c36] px-3 text-sm font-medium text-[#dae2fd] hover:bg-[#172442]"
-          >
-            <Languages className="h-4 w-4" />
-            {t('common.language')}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleGlassTheme}
+              className="liquid-glass-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
+            >
+              {glassTheme === 'dark' ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-[var(--warning)]" />
+                  {t('common.themeLight')}
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  {t('common.themeDark')}
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            disabled={importing}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-10 items-center gap-2 rounded-[8px] bg-[#2665fd] px-4 text-sm font-medium text-white hover:bg-[#1d54dc] disabled:opacity-60"
-          >
-            <FolderUp className="h-4 w-4" />
-            {importing ? t('bookshelf.importing') : t('common.importFile')}
-          </button>
+            <button
+              type="button"
+              onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
+              className="liquid-glass-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              {t('common.language')}
+            </button>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,application/pdf,.ipdfproj"
-            multiple
-            className="hidden"
-            onChange={handleFileChange}
-          />
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+              className="liquid-glass-cta inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs font-semibold disabled:opacity-60"
+            >
+              <FolderUp className="h-3.5 w-3.5" />
+              {importing ? t('bookshelf.importing') : t('common.importFile')}
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf,.ipdfproj"
+              multiple
+              className="hidden"
+              onChange={handleFileChange}
+            />
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-5 py-5">
+      <main className="relative z-10 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
         <div className="mx-auto max-w-6xl space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xs font-medium uppercase tracking-wider text-[#93a3c8]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--on-surface-muted)]">
               {t('bookshelf.header')}
             </h2>
 
             <div className="relative w-full max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#93a3c8]" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--on-surface-muted)]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('bookshelf.searchPlaceholder')}
-                className="h-10 w-full rounded-[8px] border border-[#475569] bg-[#111c36] pl-9 pr-3 text-sm text-[#dae2fd] placeholder-[#93a3c8] focus:border-[#2665fd] focus:outline-none"
+                className="liquid-glass-input h-10 w-full rounded-full pl-10 pr-4 text-sm placeholder-[var(--on-surface-muted)]"
               />
             </div>
           </div>
 
           {filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-[8px] border border-[#475569] bg-[#111c36] px-6 py-16 text-center">
-              <Upload className="mb-3 h-9 w-9 text-[#93a3c8]" />
-              <h3 className="text-base font-semibold text-[#dae2fd]">
+            <div className="liquid-glass-sheet flex flex-col items-center justify-center rounded-[26px] px-6 py-16 text-center">
+              <div className="liquid-glass-cta mb-4 flex h-14 w-14 items-center justify-center rounded-full">
+                <Upload className="h-6 w-6" />
+              </div>
+              <h3 className="text-base font-semibold text-[var(--on-surface)]">
                 {t('bookshelf.emptyTitle')}
               </h3>
-              <p className="mt-1.5 max-w-md text-sm text-[#93a3c8]">
+              <p className="mt-1.5 max-w-md text-sm text-[var(--on-surface-muted)]">
                 {t('bookshelf.emptyDesc')}
               </p>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-5 inline-flex h-10 items-center gap-2 rounded-[8px] bg-[#2665fd] px-4 text-sm font-medium text-white hover:bg-[#1d54dc]"
-              >
-                <FolderUp className="h-4 w-4" />
-                {t('common.importFile')}
-              </button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="liquid-glass-cta inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold disabled:opacity-50"
+                >
+                  <FolderUp className="h-4 w-4" />
+                  {t('common.importFile')}
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {filtered.map((project) => (
                 <div
                   key={project.id}
-                  className="flex flex-col justify-between rounded-[8px] border border-[#475569] bg-[#111c36] p-4 transition-colors hover:border-[#2665fd]"
+                  className="liquid-glass-sheet group flex flex-col justify-between rounded-[22px] p-4 transition-all duration-200 hover:-translate-y-0.5"
                 >
                   <button
                     type="button"
                     onClick={() => onOpenProject(project)}
                     className="text-left focus:outline-none"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="line-clamp-2 text-base font-semibold text-[#dae2fd]">
-                        {project.name}
-                      </span>
-                      <span className="shrink-0 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2 py-0.5 text-xs font-medium text-[#dae2fd]">
+                    {/* Blueprint Thumbnail Visual Header */}
+                    <div className="liquid-glass-card relative mb-3.5 flex h-24 items-center justify-between overflow-hidden rounded-2xl px-4">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 opacity-60"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(to right, var(--glass-grid-line) 1px, transparent 1px), linear-gradient(to bottom, var(--glass-grid-line) 1px, transparent 1px)',
+                          backgroundSize: '18px 18px',
+                        }}
+                      />
+                      <div className="relative flex items-center gap-2.5">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)]">
+                          <FileText className="h-5 w-5 text-[var(--accent-text)]" />
+                        </div>
+                        <div className="text-[11px] font-medium text-[var(--on-surface-muted)]">
+                          <div className="uppercase tracking-wider text-[var(--on-surface)]">
+                            PDF BLUEPRINT
+                          </div>
+                          <div className="tabular-nums">{formatBytes(project.fileSizeBytes)}</div>
+                        </div>
+                      </div>
+                      <span className="tabular-nums relative shrink-0 rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2.5 py-1 text-xs font-medium text-[var(--on-surface)]">
                         {project.pageCount} {t('common.pages')}
                       </span>
                     </div>
-                    <p className="mt-1 truncate text-xs text-[#93a3c8]">{project.fileName}</p>
-                    <div className="mt-3 flex items-center justify-between text-xs text-[#93a3c8]">
-                      <span>{formatBytes(project.fileSizeBytes)}</span>
+
+                    <div className="line-clamp-1 text-base font-semibold text-[var(--on-surface)]">
+                      {project.name}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-[var(--on-surface-muted)]">
+                      {project.fileName}
+                    </p>
+                    <div className="tabular-nums mt-2.5 flex items-center justify-between text-xs text-[var(--on-surface-muted)]">
                       <span>
                         {t('bookshelf.lastOpened')}: P.{project.lastOpenedPage}
                       </span>
+                      <span>{new Date(project.updatedAt).toLocaleDateString()}</span>
                     </div>
                   </button>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-[#475569]/50 pt-3">
-                    <span className="text-[11px] text-[#93a3c8]">
-                      {new Date(project.updatedAt).toLocaleDateString()}
-                    </span>
+                  <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[var(--glass-divider)] pt-3">
+                    <button
+                      type="button"
+                      title={t('common.duplicate')}
+                      onClick={() => onDuplicateProject(project)}
+                      className="liquid-glass-btn inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {t('common.duplicate')}
+                    </button>
 
-                    <div className="flex items-center gap-1.5">
+                    {confirmDeleteId === project.id ? (
                       <button
                         type="button"
-                        title={t('common.duplicate')}
-                        onClick={() => onDuplicateProject(project)}
-                        className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-[#475569] bg-[#0b1326] px-2.5 text-xs font-medium text-[#dae2fd] hover:bg-[#172442]"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          onDeleteProject(project.id);
+                        }}
+                        className="inline-flex h-8 items-center rounded-full border border-[var(--error)] bg-[#fb7185]/18 px-3 text-xs font-medium text-[var(--error-text)]"
                       >
-                        <Copy className="h-3.5 w-3.5" />
-                        {t('common.duplicate')}
+                        {t('common.confirm')}
                       </button>
-
-                      {confirmDeleteId === project.id ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            onDeleteProject(project.id);
-                          }}
-                          className="inline-flex h-8 items-center rounded-[8px] border border-[#ffb4ab] bg-[#ffb4ab]/15 px-2.5 text-xs font-medium text-[#ffb4ab]"
-                        >
-                          {t('common.confirm')}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          title={t('common.delete')}
-                          onClick={() => setConfirmDeleteId(project.id)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[#475569] bg-[#0b1326] text-[#ffb4ab] hover:bg-[#172442]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    ) : (
+                      <button
+                        type="button"
+                        title={t('common.delete')}
+                        onClick={() => setConfirmDeleteId(project.id)}
+                        className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--error)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -245,10 +305,12 @@ export function Bookshelf({
 
       {/* Drag & Drop Overlay */}
       {dragActive && (
-        <div className="pointer-events-none absolute inset-4 z-50 flex items-center justify-center rounded-[8px] border-2 border-dashed border-[#2665fd] bg-[#0b1326]/90">
-          <div className="rounded-[8px] border border-[#475569] bg-[#111c36] px-6 py-4 text-center">
-            <FolderUp className="mx-auto mb-2 h-8 w-8 text-[#2665fd]" />
-            <p className="text-base font-semibold text-[#dae2fd]">{t('common.dropHere')}</p>
+        <div className="liquid-glass-sheet pointer-events-none absolute inset-4 z-50 flex items-center justify-center rounded-[28px] border-2 border-dashed border-[var(--primary)]">
+          <div className="liquid-glass-capsule rounded-3xl px-8 py-6 text-center">
+            <FolderUp className="mx-auto mb-2 h-8 w-8 text-[var(--primary)]" />
+            <p className="text-base font-semibold text-[var(--on-surface)]">
+              {t('common.dropHere')}
+            </p>
           </div>
         </div>
       )}
