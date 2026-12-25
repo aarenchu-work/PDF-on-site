@@ -1,0 +1,70 @@
+{
+  "app": "ArchPDF — iPad Blueprint Studio",
+  "targetGenerator": "Google Banana (Nano Banana / Gemini Image Generation)",
+  "recommendedSettings": {
+    "aspectRatio": "4:3",
+    "alternativeAspectRatio": "16:9",
+    "styleNotes": "Flat crisp iPadOS UI mockup screen capture without hardware bezel or distracting desk background."
+  },
+  "negativePrompt": "blurry text, gibberish UI labels, sci-fi hologram, cyberpunk neon glow, cluttered 3D isometric angle, hand holding tablet, messy background desk, low resolution, distorted icons, watermarks, stock photo frame",
+  "schemes": [
+    {
+      "id": "scheme-1-liquid-glass",
+      "name": "Apple Liquid Glass",
+      "summary": "滿版藍圖畫布＋半透明液態玻璃懸浮膠囊與圓角抽屜，具備高光內描邊與透光折射感。",
+      "palette": {
+        "canvasBg": "#0b1326",
+        "glassPanel": "rgba(14, 24, 48, 0.58)",
+        "specularRim": "rgba(255, 255, 255, 0.22)",
+        "primary": "#2665fd",
+        "onSurface": "#dae2fd",
+        "muted": "#93a3c8",
+        "warning": "#fbbf24",
+        "danger": "#f87171"
+      },
+      "prompts": {
+        "editorWorkspace": "High-resolution UI design mockup of an iPadOS 26 architectural PDF blueprint editor app named \"ArchPDF\", displayed flat as a clean crisp 4:3 iPad Pro landscape screen capture in Apple Liquid Glass design language. Full-bleed edge-to-edge crisp white architectural CAD floor plan PDF filling the entire canvas background, showing precise black structural wall lines, door swings, grid axes, and crisp vector markups in electric blue (#2665fd), coral red (#ef4444), and amber (#facc15), including a dimension measurement line labeled \"3,250 mm\", numbered circular blue count pins (\"1\", \"2\", \"3\"), and a subtle revision cloud. Floating above the blueprint with generous 14px screen-edge margins are translucent dark-navy Liquid Glass UI modules (rgba(14, 24, 48, 0.58), heavy frosted glass backdrop blur, specular 1px top-lit white rim highlight rgba(255,255,255,0.22), soft ambient drop shadows), subtly refracting the architectural lines passing underneath: (1) Top floating bar split into three rounded-full glass capsules: left capsule with back arrow and \"Level_02_Plan.pdf\"; center capsule with undo/redo, \"P.1 / 12\", \"100%\", and a glowing glass scale pill \"1:100 · mm\"; right capsule with ortho snap, Apple Pencil toggle, and a vibrant cobalt blue (#2665fd) pill CTA button \"Save As\". (2) Left floating vertical rounded-full glass tool dock containing 12 crisp white vector tool icons, a glowing active glass selection orb around the pen tool, virtual ruler icon, 6 circular color swatches, and stroke width pills. (3) Right floating glass inspector sheet (24px concentric corner radius) with 5 segmented pill tabs (\"Layers\", \"Measure\", \"Time\", \"Pages\", \"Versions\"), displaying custom markup layer cards with eye/lock toggles, opacity slider, and CAD OCG layers. (4) Center canvas overlay: a realistic translucent Liquid Glass virtual drafting ruler angled at 0.0° with engraved millimeter ticks, dual rounded rotation handles, and a subtle circular glass loupe magnifier near a wall corner. Typography in SF Pro / Inter with tabular-nums, ultra-clean Apple flagship app polish, crisp vector UI, no hardware bezel, no watermark.",
+        "bookshelf": "High-resolution UI design mockup of an iPadOS 26 architectural PDF app bookshelf home screen named \"ArchPDF\", clean flat 4:3 iPad Pro landscape screen capture in Apple Liquid Glass aesthetic. Deep midnight navy studio background (#0b1326) with subtle soft radial atmospheric ambient light behind translucent Liquid Glass surfaces. Floating top rounded-full glass header bar with app blueprint icon, title \"ArchPDF\", subtle \"WASM Ready\" status pill, search glass pill input, language toggle, and primary cobalt blue (#2665fd) capsule button \"Import PDF\". Main area displays a 3-column grid of rounded-2xl translucent Liquid Glass project cards (frosted navy glass, 1px specular top rim highlight, soft elevation shadow), each card featuring a crisp white architectural blueprint thumbnail preview at the top, project title (\"Tower_B_L02.pdf\", \"MEP_Coordination_R3.pdf\"), page count glass chip (\"18 Pages\"), file size, last opened page, and minimal duplicate/delete icon buttons. Apple SF Pro typography, ultra-refined luxury iPadOS productivity UI, clean flat UI presentation, no clutter, no illegible gibberish text."
+      }
+    },
+    {
+      "id": "scheme-2-industrial-drafting-deck",
+      "name": "Industrial Drafting Deck",
+      "summary": "德系精密儀錶風（Braun / Teenage Engineering / Shapr3D）：消光石墨鋁面板、凹槽 OLED 讀數視窗、微凸鍵帽按鈕與訊號橘 LED 焦點。",
+      "palette": {
+        "darkroomVoid": "#0d0e11",
+        "graphitePanel": "#181a1f",
+        "recessedWell": "#101216",
+        "keycapSurface": "#22252c",
+        "topHighlight": "rgba(255, 255, 255, 0.08)",
+        "signalOrange": "#ff5a1f",
+        "emeraldLed": "#10b981",
+        "boneText": "#f1f3f5",
+        "silverMuted": "#8e95a2"
+      },
+      "prompts": {
+        "editorWorkspace": "High-resolution UI design mockup of an industrial-precision architectural PDF & CAD markup app named \"ArchPDF\" on iPad Pro, clean flat 4:3 landscape screen capture inspired by Braun, Dieter Rams, Teenage Engineering, and Shapr3D. Matte anodized dark graphite surfaces (#181a1f) with recessed dark instrument wells (#101216), tactile keycap-like buttons (#22252c with subtle 1px top highlight rgba(255,255,255,0.08) and crisp dark bottom edge), crisp bone-white typography (#f1f3f5), cool silver-gray labels (#8e95a2), and a signature signal vermilion orange (#ff5a1f) accent: Top modular instrument rack bar (#181a1f): left nameplate module with back button and \"Level_02_Plan.pdf\"; center recessed OLED-style dark readout well (#101216) showing crisp monospace numerals \"P.01/12\", \"100%\", and an emerald-lit (#10b981) scale badge \"1:100 · mm\"; right tactile toggle switches (Ortho, Apple Pencil) and one solid signal orange (#ff5a1f) primary action button \"Save As\". Left tactile tool deck (#181a1f, 68px wide): 12 precision square-bevel keycap tool buttons where the active pen key features a crisp glowing signal orange (#ff5a1f) indicator LED dot, plus ruler key, 6 crisp circular color swatches, and compact stroke width steps (\"1.5\", \"3\", \"5\", \"8\"). Center darkroom lightbox viewport (#0d0e11): a sharp white architectural floor plan PDF sheet with a subtle backlit lightbox edge glow, displaying crisp black CAD lines, blue and vermilion markups, a dimension callout \"3,250 mm\", numbered count markers, and an anodized matte-black aluminum virtual drafting ruler overlay with crisp laser-etched white millimeter ticks and signal-orange rotation handles at 0.0°. Right docked instrument console (#181a1f, 320px wide): 5 clean hardware-tab switches (\"Layers\", \"Measure\", \"Time\", \"Pages\", \"Versions\"), recessed layer list cards (#101216) with precision rocker toggles, fine calibrated opacity slider tracks with orange thumb, and CAD OCG layer controls. DIN / Inter + technical monospace numerals, museum-grade industrial design aesthetic, zero frosted glass blur, zero clutter, flat crisp UI screen capture, no hardware bezel, no illegible gibberish text.",
+        "bookshelf": "High-resolution UI design mockup of an industrial-precision architectural PDF studio bookshelf screen named \"ArchPDF\", clean flat 4:3 iPad Pro landscape screen capture in Braun / Teenage Engineering matte graphite aesthetic. Deep obsidian background (#0d0e11) with a matte anodized graphite top bar (#181a1f): left precision emblem, \"ArchPDF\", green LED dot \"WASM READY\"; right recessed search well (#101216), language switch, and a bold signal vermilion orange (#ff5a1f) \"Import PDF\" button. Centered 3-column grid of tactile graphite portfolio cards (#181a1f, 6px architectural corner radius, subtle top-edge highlight, recessed header tag): each card features a clean drawing number badge (\"A-102\"), title (\"Structural_Grid_A1.pdf\"), monospace specs (\"24 PAGES · 14.2 MB · P.4\"), crisp small blueprint preview strip, and minimal duplicate/delete keycap icon buttons. Technical monospace + Inter typography, tactile industrial hardware UI polish, sharp matte surfaces, no hardware bezel, no illegible gibberish text."
+      }
+    },
+    {
+      "id": "scheme-3-tactile-drafting",
+      "name": "Tactile Drafting Studio (Daylight & Blueprint Dual-Tone)",
+      "summary": "專為強光工地現場與工作室雙棲設計，主打日光圖紙淺色桌面、觸感化筆刷與工程圖籤卡片。",
+      "palette": {
+        "draftingMat": "#edf0f5",
+        "panel": "#ffffff",
+        "border": "#cbd5e1",
+        "ink": "#0f172a",
+        "muted": "#64748b",
+        "blueprintBlue": "#1d4ed8",
+        "warning": "#d97706",
+        "danger": "#dc2626"
+      },
+      "prompts": {
+        "editorWorkspace": "High-resolution UI design mockup of a tactile daylight-mode architectural blueprint & PDF drafting app named \"ArchPDF\" on iPad Pro, clean flat 4:3 landscape screen capture designed for bright outdoor construction site visibility. Warm architectural drafting-paper gray workspace background (#edf0f5) paired with crisp matte white floating panels (#ffffff), fine cool-gray 1px borders (#cbd5e1), soft paper-like elevation shadows, deep charcoal ink typography (#0f172a), and authoritative blueprint royal blue accent (#1d4ed8): Top clean toolbar (#ffffff) with back button, \"Site_Plan_Rev04.pdf\", compact undo/redo, page indicator \"P.2 / 8\", zoom \"125%\", calibrated scale badge \"1:50 · mm\", a Sun/Moon theme toggle pill, and primary blueprint blue (#1d4ed8) \"Save As\" button. Left tactile tool dock (#ffffff) inspired by Apple Freeform and Concepts app: realistic vector stylus/pen/highlighter icons subtly tinted with the active ink color, 6 tactile circular color wells, and crisp stroke thickness previews. Center daylight canvas: a crisp white architectural blueprint sheet resting on the #edf0f5 drafting mat with subtle paper shadow, displaying detailed structural walls, blue and red site-inspection markups, a measurement callout \"4,800 mm\", and a tactile anodized-aluminum & frosted-acrylic virtual drafting ruler overlay with crisp dark etched millimeter ticks and 45.0° angle badge. Right inspector panel (#ffffff) with clean 5-tab header (\"Layers\", \"Measure\", \"Time\", \"Pages\", \"Versions\"), showing architectural markup layers, time-period highlight chips (\"AM / PM\"), and base PDF dimming slider. High-contrast sunlight-readable daylight UI, crisp Inter typography, clean flat screen mockup, realistic tactile drafting instrument aesthetic.",
+        "bookshelf": "High-resolution UI design mockup of a tactile daylight-mode architectural PDF library screen named \"ArchPDF\", clean flat 4:3 iPad Pro landscape screen capture. Light drafting-paper gray background (#edf0f5) with crisp white header (#ffffff) and 1px border (#cbd5e1): app emblem, \"ArchPDF — Blueprint Studio\", Sun/Moon theme switcher pill, search bar, and blueprint-blue (#1d4ed8) \"Import PDF\" button. 3-column grid of architectural portfolio cards (#ffffff, 10px rounded corners, subtle paper shadow): each card features a clean top blueprint thumbnail preview of a floor plan with red/blue markups, followed by a structured architectural title-block footer showing drawing name (\"Foundation_Detail_R2.pdf\"), scale pill (\"1:50\"), annotation count (\"34 markups\"), page count (\"12 Pages\"), and neat duplicate/delete icons. Clean Scandinavian-Japanese architectural studio aesthetic, ultra-legible in bright daylight, crisp typography, no clutter."
+      }
+    }
+  ]
+}
