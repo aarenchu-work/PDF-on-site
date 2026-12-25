@@ -109,6 +109,14 @@ import { CopyLayerModal } from './CopyLayerModal';
 import { AutoCadMeasureIcon } from './AutoCadMeasureIcon';
 
 const PRESET_COLORS = ['#2665fd', '#ef4444', '#facc15', '#22c55e', '#f8fafc', '#0f172a'];
+const PRESET_COLOR_KEYS: Record<string, string> = {
+  '#2665fd': 'editor.colorBlue',
+  '#ef4444': 'editor.colorRed',
+  '#facc15': 'editor.colorYellow',
+  '#22c55e': 'editor.colorGreen',
+  '#f8fafc': 'editor.colorWhite',
+  '#0f172a': 'editor.colorBlack',
+};
 const PRESET_WIDTHS = [1.5, 3, 5, 8];
 
 interface EditorWorkspaceProps {
@@ -1352,7 +1360,9 @@ export function EditorWorkspace({
         <div className="liquid-glass-capsule pointer-events-auto flex h-11 min-w-0 items-center gap-2 rounded-full px-1.5 pr-3.5">
           <button
             type="button"
-            title={t('common.backToBookshelf')}
+            data-tooltip={t('common.backToBookshelf')}
+            data-tooltip-placement="bottom"
+            aria-label={t('common.backToBookshelf')}
             onClick={onBack}
             className="liquid-glass-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
           >
@@ -1380,7 +1390,9 @@ export function EditorWorkspace({
           <button
             type="button"
             disabled={undoStack.length === 0}
-            title={t('editor.undo')}
+            data-tooltip={t('editor.undo')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.undo')}
             onClick={handleUndo}
             className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
@@ -1389,7 +1401,9 @@ export function EditorWorkspace({
           <button
             type="button"
             disabled={redoStack.length === 0}
-            title={t('editor.redo')}
+            data-tooltip={t('editor.redo')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.redo')}
             onClick={handleRedo}
             className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
@@ -1401,6 +1415,9 @@ export function EditorWorkspace({
           <button
             type="button"
             disabled={currentPage <= 1}
+            data-tooltip={t('editor.prevPage')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.prevPage')}
             onClick={() => goToPage(currentPage - 1)}
             className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
@@ -1412,6 +1429,9 @@ export function EditorWorkspace({
           <button
             type="button"
             disabled={currentPage >= project.pageCount}
+            data-tooltip={t('editor.nextPage')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.nextPage')}
             onClick={() => goToPage(currentPage + 1)}
             className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
           >
@@ -1422,6 +1442,9 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            data-tooltip={t('editor.fitScreen')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.fitScreen')}
             onClick={() => fitToScreen()}
             className="liquid-glass-btn tabular-nums inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
@@ -1432,6 +1455,9 @@ export function EditorWorkspace({
           {/* Scale Calibration Pill */}
           <button
             type="button"
+            data-tooltip={t('calibration.title')}
+            data-tooltip-placement="bottom"
+            aria-label={t('calibration.title')}
             onClick={() => setCalibModalOpen(true)}
             className={`tabular-nums inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors ${
               pageConfig.calibration
@@ -1449,6 +1475,9 @@ export function EditorWorkspace({
           {hasClipboard && (
             <button
               type="button"
+              data-tooltip={t('editor.pasteInPlace')}
+              data-tooltip-placement="bottom"
+              aria-label={t('editor.pasteInPlace')}
               onClick={handlePasteInPlace}
               className="liquid-glass-btn-active inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
             >
@@ -1459,7 +1488,9 @@ export function EditorWorkspace({
 
           <button
             type="button"
-            title={t('editor.orthoSnap')}
+            data-tooltip={t('editor.orthoSnap')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.orthoSnap')}
             onClick={() => setOrthoSnapEnabled((prev) => !prev)}
             className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
               orthoSnapEnabled ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
@@ -1472,7 +1503,9 @@ export function EditorWorkspace({
           <button
             type="button"
             aria-pressed={fingerDrawMode}
-            title={fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
+            data-tooltip={fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
+            data-tooltip-placement="bottom"
+            aria-label={fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             onClick={() => setFingerDrawMode((prev) => !prev)}
             className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs ${
               fingerDrawMode
@@ -1489,7 +1522,9 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={() => replacePdfInputRef.current?.click()}
-            title={t('editor.replacePdf')}
+            data-tooltip={t('editor.replacePdf')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.replacePdf')}
             className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
             <FileUp className="h-3.5 w-3.5" />
@@ -1505,6 +1540,8 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            data-tooltip={t('saveAs.title')}
+            data-tooltip-placement="bottom"
             onClick={() => setSaveAsModalOpen(true)}
             className="liquid-glass-cta inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
           >
@@ -1515,7 +1552,9 @@ export function EditorWorkspace({
           <button
             type="button"
             onClick={onToggleGlassTheme}
-            title={glassTheme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+            data-tooltip={glassTheme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+            data-tooltip-placement="bottom"
+            aria-label={glassTheme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
             className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
             {glassTheme === 'dark' ? (
@@ -1527,6 +1566,8 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            data-tooltip={t('common.languageTooltip')}
+            data-tooltip-placement="bottom"
             onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
             className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
           >
@@ -1536,6 +1577,9 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            data-tooltip={drawerOpen ? t('editor.closeInspector') : t('editor.openInspector')}
+            data-tooltip-placement="bottom"
+            aria-label={drawerOpen ? t('editor.closeInspector') : t('editor.openInspector')}
             onClick={() => setDrawerOpen((prev) => !prev)}
             className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${
               drawerOpen ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
@@ -1555,7 +1599,9 @@ export function EditorWorkspace({
             <button
               key={tool.id}
               type="button"
-              title={tool.title}
+              data-tooltip={tool.title}
+              data-tooltip-placement="right"
+              aria-label={tool.title}
               onClick={() => {
                 setActiveTool(tool.id);
                 if (tool.id !== 'select') setSelectedAnnotationId(null);
@@ -1579,7 +1625,9 @@ export function EditorWorkspace({
 
         <button
           type="button"
-          title={t('editor.toolRuler')}
+          data-tooltip={t('editor.toolRuler')}
+          data-tooltip-placement="right"
+          aria-label={t('editor.toolRuler')}
           onClick={handleToggleRuler}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
             ruler.visible
@@ -1593,20 +1641,25 @@ export function EditorWorkspace({
         <div className="my-0.5 h-px w-7 shrink-0 bg-[var(--glass-divider)]" />
 
         <div className="grid shrink-0 grid-cols-2 gap-1.5 px-1">
-          {PRESET_COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-label={c}
-              onClick={() => setStrokeColor(c)}
-              className={`h-4 w-4 rounded-full border transition-transform ${
-                strokeColor === c
-                  ? 'scale-110 border-[var(--on-surface)] ring-2 ring-[var(--primary)]/70'
-                  : 'border-[var(--glass-btn-border)] hover:scale-105'
-              }`}
-              style={{ backgroundColor: c }}
-            />
-          ))}
+          {PRESET_COLORS.map((c) => {
+            const colorLabel = PRESET_COLOR_KEYS[c] ? t(PRESET_COLOR_KEYS[c]) : c;
+            return (
+              <button
+                key={c}
+                type="button"
+                data-tooltip={colorLabel}
+                data-tooltip-placement="right"
+                aria-label={colorLabel}
+                onClick={() => setStrokeColor(c)}
+                className={`h-4 w-4 rounded-full border transition-transform ${
+                  strokeColor === c
+                    ? 'scale-110 border-[var(--on-surface)] ring-2 ring-[var(--primary)]/70'
+                    : 'border-[var(--glass-btn-border)] hover:scale-105'
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            );
+          })}
         </div>
 
         <div className="flex shrink-0 flex-col gap-1 pt-0.5">
@@ -1614,6 +1667,8 @@ export function EditorWorkspace({
             <button
               key={w}
               type="button"
+              data-tooltip={t('editor.strokeWidthHint', { width: w })}
+              data-tooltip-placement="right"
               onClick={() => setStrokeWidthPt(w)}
               className={`tabular-nums flex h-6 w-10 items-center justify-center rounded-full text-[10px] font-medium ${
                 strokeWidthPt === w
@@ -1632,7 +1687,8 @@ export function EditorWorkspace({
         <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
-            title={t('editor.measureTempHint')}
+            data-tooltip={t('editor.measureTempHint')}
+            data-tooltip-placement="bottom"
             onClick={() => setMeasureMode('temporary')}
             className={`h-7 rounded-full px-3 text-xs font-medium ${
               measureMode === 'temporary'
@@ -1644,6 +1700,8 @@ export function EditorWorkspace({
           </button>
           <button
             type="button"
+            data-tooltip={t('editor.measurePermHint')}
+            data-tooltip-placement="bottom"
             onClick={() => {
               setMeasureMode('permanent');
               ensureDedicatedToolLayer('measurement');
@@ -1673,6 +1731,8 @@ export function EditorWorkspace({
         <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
+            data-tooltip={t('editor.eraserObjectHint')}
+            data-tooltip-placement="bottom"
             onClick={() => setEraserMode('object')}
             className={`h-7 rounded-full px-3 text-xs font-medium ${
               eraserMode === 'object'
@@ -1684,6 +1744,8 @@ export function EditorWorkspace({
           </button>
           <button
             type="button"
+            data-tooltip={t('editor.eraserPathHint')}
+            data-tooltip-placement="bottom"
             onClick={() => setEraserMode('path')}
             className={`h-7 rounded-full px-3 text-xs font-medium ${
               eraserMode === 'path'

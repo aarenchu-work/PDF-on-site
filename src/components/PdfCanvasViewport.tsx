@@ -1822,6 +1822,8 @@ export function PdfCanvasViewport({
             </select>
             <button
               type="submit"
+              data-tooltip={t('common.confirm')}
+              aria-label={t('common.confirm')}
               disabled={!Number.isFinite(Number(dynamicCalibLength)) || Number(dynamicCalibLength) <= 0}
               className="liquid-glass-cta flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
             >
@@ -1829,6 +1831,8 @@ export function PdfCanvasViewport({
             </button>
             <button
               type="button"
+              data-tooltip={t('common.cancel')}
+              aria-label={t('common.cancel')}
               onClick={() => onCalibrationDynamicDiscard(calibrationPick.targetLineIndex)}
               className="liquid-glass-btn flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-[var(--on-surface-muted)] hover:text-[var(--error)]"
             >

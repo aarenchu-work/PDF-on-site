@@ -10,6 +10,7 @@ import {
   Cpu,
   Languages,
   Upload,
+  Sparkles,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ interface BookshelfProps {
   glassTheme: GlassTheme;
   onToggleGlassTheme: () => void;
   onImportFiles: (files: File[]) => void;
+  onLoadSample: () => void;
   onOpenProject: (project: ProjectRecord) => void;
   onDuplicateProject: (project: ProjectRecord) => void;
   onDeleteProject: (projectId: string) => void;
@@ -42,6 +44,7 @@ export function Bookshelf({
   glassTheme,
   onToggleGlassTheme,
   onImportFiles,
+  onLoadSample,
   onOpenProject,
   onDuplicateProject,
   onDeleteProject,
@@ -121,6 +124,8 @@ export function Bookshelf({
             <button
               type="button"
               onClick={onToggleGlassTheme}
+              data-tooltip={glassTheme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+              data-tooltip-placement="bottom"
               className="liquid-glass-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
             >
               {glassTheme === 'dark' ? (
@@ -138,7 +143,21 @@ export function Bookshelf({
 
             <button
               type="button"
+              disabled={importing}
+              onClick={onLoadSample}
+              data-tooltip={t('bookshelf.loadSample')}
+              data-tooltip-placement="bottom"
+              className="liquid-glass-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+              {t('bookshelf.loadSample')}
+            </button>
+
+            <button
+              type="button"
               onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
+              data-tooltip={t('common.languageTooltip')}
+              data-tooltip-placement="bottom"
               className="liquid-glass-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
             >
               <Languages className="h-3.5 w-3.5" />
@@ -149,6 +168,8 @@ export function Bookshelf({
               type="button"
               disabled={importing}
               onClick={() => fileInputRef.current?.click()}
+              data-tooltip={t('common.importHint')}
+              data-tooltip-placement="bottom"
               className="liquid-glass-cta inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs font-semibold disabled:opacity-60"
             >
               <FolderUp className="h-3.5 w-3.5" />
@@ -199,6 +220,15 @@ export function Bookshelf({
                 {t('bookshelf.emptyDesc')}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={onLoadSample}
+                  className="liquid-glass-btn inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4 text-[var(--accent-text)]" />
+                  {importing ? t('bookshelf.loadingSample') : t('bookshelf.loadSample')}
+                </button>
                 <button
                   type="button"
                   disabled={importing}
@@ -266,7 +296,8 @@ export function Bookshelf({
                   <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[var(--glass-divider)] pt-3">
                     <button
                       type="button"
-                      title={t('common.duplicate')}
+                      data-tooltip={t('common.duplicate')}
+                      aria-label={t('common.duplicate')}
                       onClick={() => onDuplicateProject(project)}
                       className="liquid-glass-btn inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
                     >
@@ -288,7 +319,8 @@ export function Bookshelf({
                     ) : (
                       <button
                         type="button"
-                        title={t('common.delete')}
+                        data-tooltip={t('common.delete')}
+                        aria-label={t('common.delete')}
                         onClick={() => setConfirmDeleteId(project.id)}
                         className="liquid-glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--error)]"
                       >

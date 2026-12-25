@@ -56,6 +56,8 @@ export function SaveAsModal({
           <h2 className="text-base font-semibold">{t('saveAs.title')}</h2>
           <button
             type="button"
+            data-tooltip={t('common.close')}
+            aria-label={t('common.close')}
             onClick={onClose}
             className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
           >

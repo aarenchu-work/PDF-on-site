@@ -4,11 +4,23 @@ import type { Language, ProjectRecord } from './types/models';
 import { deleteProject, duplicateProject, listProjects } from './storage/db';
 import { importPdfFiles } from './services/pdfService';
 import { importProjectPackageFile } from './services/packageService';
+import { createSampleBlueprintFile } from './services/sampleBlueprint';
 import { initCadCore } from './wasm/cadCoreBridge';
 import { Bookshelf } from './components/Bookshelf';
 import { EditorWorkspace } from './components/EditorWorkspace';
+import { HoverTooltipOverlay } from './components/HoverTooltipOverlay';
+import {
+  applyDocumentTheme,
+  persistThemePreference,
+  readSystemGlassTheme,
+  readThemePreference,
+  resolveGlassTheme,
+  toggleThemePreference,
+  type GlassTheme,
+  type ThemePreference,
+} from './state/theme';
 
-export type GlassTheme = 'dark' | 'light';
+export type { GlassTheme };
 
 export function App() {
   const { t, i18n } = useTranslation();
@@ -16,23 +28,38 @@ export function App() {
   const [activeProject, setActiveProject] = useState<ProjectRecord | null>(null);
   const [wasmReady, setWasmReady] = useState<boolean>(false);
   const [importing, setImporting] = useState<boolean>(false);
-  const [glassTheme, setGlassTheme] = useState<GlassTheme>(() => {
-    const saved = window.localStorage.getItem('archpdf-glass-theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    readThemePreference()
+  );
+  const [systemTheme, setSystemTheme] = useState<GlassTheme>(() =>
+    readSystemGlassTheme()
+  );
+  const glassTheme = resolveGlassTheme(themePreference, systemTheme);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = glassTheme;
-    window.localStorage.setItem('archpdf-glass-theme', glassTheme);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', glassTheme === 'light' ? '#eef0f4' : '#0d0d10');
+    if (typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const syncSystemTheme = () => {
+      setSystemTheme(mediaQuery.matches ? 'dark' : 'light');
+    };
+    syncSystemTheme();
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', syncSystemTheme);
+      return () => mediaQuery.removeEventListener('change', syncSystemTheme);
     }
-  }, [glassTheme]);
+    mediaQuery.addListener(syncSystemTheme);
+    return () => mediaQuery.removeListener(syncSystemTheme);
+  }, []);
+
+  useEffect(() => {
+    applyDocumentTheme(glassTheme);
+    persistThemePreference(themePreference);
+  }, [glassTheme, themePreference]);
 
   const handleToggleGlassTheme = useCallback(() => {
-    setGlassTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+    setThemePreference((prev) => toggleThemePreference(prev, systemTheme));
+  }, [systemTheme]);
 
   const refreshProjects = useCallback(async () => {
     const list = await listProjects();
@@ -82,6 +109,21 @@ export function App() {
     [i18n.language, refreshProjects]
   );
 
+  const handleLoadSample = useCallback(async () => {
+    setImporting(true);
+    try {
+      const lang: Language = i18n.language === 'en' ? 'en' : 'zh-TW';
+      const sampleFile = await createSampleBlueprintFile();
+      const imported = await importPdfFiles([sampleFile], lang);
+      await refreshProjects();
+      if (imported.length === 1) {
+        setActiveProject(imported[0]);
+      }
+    } finally {
+      setImporting(false);
+    }
+  }, [i18n.language, refreshProjects]);
+
   const handleDuplicateProject = useCallback(
     async (project: ProjectRecord) => {
       const suffix = t('bookshelf.copySuffix');
@@ -101,38 +143,45 @@ export function App() {
 
   if (activeProject) {
     return (
-      <EditorWorkspace
-        project={activeProject}
-        glassTheme={glassTheme}
-        onToggleGlassTheme={handleToggleGlassTheme}
-        onBack={() => {
-          setActiveProject(null);
-          void refreshProjects();
-        }}
-        onProjectUpdated={(updated) => {
-          setActiveProject(updated);
-          setProjects((prev) =>
-            prev.map((p) => (p.id === updated.id ? updated : p))
-          );
-        }}
-        onToggleLanguage={handleToggleLanguage}
-      />
+      <>
+        <EditorWorkspace
+          project={activeProject}
+          glassTheme={glassTheme}
+          onToggleGlassTheme={handleToggleGlassTheme}
+          onBack={() => {
+            setActiveProject(null);
+            void refreshProjects();
+          }}
+          onProjectUpdated={(updated) => {
+            setActiveProject(updated);
+            setProjects((prev) =>
+              prev.map((p) => (p.id === updated.id ? updated : p))
+            );
+          }}
+          onToggleLanguage={handleToggleLanguage}
+        />
+        <HoverTooltipOverlay />
+      </>
     );
   }
 
   return (
-    <Bookshelf
-      projects={projects}
-      wasmReady={wasmReady}
-      importing={importing}
-      glassTheme={glassTheme}
-      onToggleGlassTheme={handleToggleGlassTheme}
-      onImportFiles={handleImportFiles}
-      onOpenProject={setActiveProject}
-      onDuplicateProject={handleDuplicateProject}
-      onDeleteProject={handleDeleteProject}
-      onToggleLanguage={handleToggleLanguage}
-    />
+    <>
+      <Bookshelf
+        projects={projects}
+        wasmReady={wasmReady}
+        importing={importing}
+        glassTheme={glassTheme}
+        onToggleGlassTheme={handleToggleGlassTheme}
+        onImportFiles={handleImportFiles}
+        onLoadSample={() => void handleLoadSample()}
+        onOpenProject={setActiveProject}
+        onDuplicateProject={handleDuplicateProject}
+        onDeleteProject={handleDeleteProject}
+        onToggleLanguage={handleToggleLanguage}
+      />
+      <HoverTooltipOverlay />
+    </>
   );
 }
 

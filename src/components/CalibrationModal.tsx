@@ -211,6 +211,8 @@ export function CalibrationModal({
           </div>
           <button
             type="button"
+            data-tooltip={t('common.close')}
+            aria-label={t('common.close')}
             onClick={onClose}
             className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
           >
@@ -539,7 +541,7 @@ export function CalibrationModal({
               type="text"
               value={pagesInput}
               onChange={(e) => setPagesInput(e.target.value)}
-              title={t('calibration.applyPagesHint', { count: pageCount })}
+              data-tooltip={t('calibration.applyPagesHint', { count: pageCount })}
               placeholder={pageCount > 1 ? `1-${pageCount}` : '1'}
               className="liquid-glass-input tabular-nums h-8 w-28 rounded-full px-3 text-xs font-medium"
             />

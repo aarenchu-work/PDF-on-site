@@ -40,6 +40,14 @@ import {
 
 const MM_PER_PDF_PT = 25.4 / 72;
 const COUNT_COLORS = ['#007aff', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4'];
+const COUNT_COLOR_KEYS: Record<string, string> = {
+  '#007aff': 'editor.colorBlue',
+  '#22c55e': 'editor.colorGreen',
+  '#f59e0b': 'editor.colorAmber',
+  '#ef4444': 'editor.colorRed',
+  '#a855f7': 'editor.colorPurple',
+  '#06b6d4': 'editor.colorCyan',
+};
 const COUNT_SHAPES: CountMarkerShape[] = ['circle', 'square', 'triangle', 'cross'];
 
 export type DrawerTab = 'layers' | 'measure' | 'time' | 'versions';
@@ -245,6 +253,8 @@ export function SideDrawer({
               <button
                 key={tab.id}
                 type="button"
+                data-tooltip={tab.label}
+                data-tooltip-placement="bottom"
                 onClick={() => onTabChange(tab.id)}
                 className={`flex h-9 flex-col items-center justify-center rounded-xl text-[10px] font-medium transition-all ${
                   active
@@ -362,6 +372,8 @@ export function SideDrawer({
                               />
                               <button
                                 type="button"
+                                data-tooltip={t('common.confirm')}
+                                aria-label={t('common.confirm')}
                                 onClick={() => {
                                   if (editingName.trim()) {
                                     onRenameLayer(layer.id, editingName.trim());
@@ -419,6 +431,12 @@ export function SideDrawer({
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
+                            data-tooltip={
+                              layer.visible ? t('layers.hideLayer') : t('layers.showLayer')
+                            }
+                            aria-label={
+                              layer.visible ? t('layers.hideLayer') : t('layers.showLayer')
+                            }
                             onClick={() => onToggleLayerVisible(layer.id)}
                             className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
                           >
@@ -430,6 +448,12 @@ export function SideDrawer({
                           </button>
                           <button
                             type="button"
+                            data-tooltip={
+                              layer.locked ? t('layers.unlockLayer') : t('layers.lockLayer')
+                            }
+                            aria-label={
+                              layer.locked ? t('layers.unlockLayer') : t('layers.lockLayer')
+                            }
                             onClick={() => onToggleLayerLocked(layer.id)}
                             className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
                           >
@@ -469,7 +493,8 @@ export function SideDrawer({
                               <button
                                 type="button"
                                 disabled={revIdx === 0}
-                                title={t('layers.moveUp')}
+                                data-tooltip={t('layers.moveUp')}
+                                aria-label={t('layers.moveUp')}
                                 onClick={() => onMoveLayer(layer.id, 'up')}
                                 className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
                               >
@@ -478,7 +503,8 @@ export function SideDrawer({
                               <button
                                 type="button"
                                 disabled={revIdx === visiblePageLayers.length - 1}
-                                title={t('layers.moveDown')}
+                                data-tooltip={t('layers.moveDown')}
+                                aria-label={t('layers.moveDown')}
                                 onClick={() => onMoveLayer(layer.id, 'down')}
                                 className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
                               >
@@ -489,7 +515,8 @@ export function SideDrawer({
                             <div className="flex gap-1">
                               <button
                                 type="button"
-                                title={t('common.rename')}
+                                data-tooltip={t('common.rename')}
+                                aria-label={t('common.rename')}
                                 onClick={() => {
                                   setEditingLayerId(layer.id);
                                   setEditingName(layer.name);
@@ -501,7 +528,12 @@ export function SideDrawer({
                               <button
                                 type="button"
                                 disabled={customLayers.length <= 1}
-                                title={
+                                data-tooltip={
+                                  customLayers.length <= 1
+                                    ? t('layers.cannotDeleteLast')
+                                    : t('common.delete')
+                                }
+                                aria-label={
                                   customLayers.length <= 1
                                     ? t('layers.cannotDeleteLast')
                                     : t('common.delete')
@@ -570,6 +602,7 @@ export function SideDrawer({
                       <button
                         key={ocg.id}
                         type="button"
+                        data-tooltip={isVisible ? t('layers.hideLayer') : t('layers.showLayer')}
                         onClick={() => onToggleOcgLayer(ocg.id)}
                         className="liquid-glass-card flex h-10 w-full items-center justify-between rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--glass-btn-hover)]"
                       >
@@ -618,20 +651,25 @@ export function SideDrawer({
 
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1">
-                    {COUNT_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        data-swatch="true"
-                        onClick={() => setNewGroupColor(c)}
-                        className={`h-5 w-5 rounded-full border ${
-                          newGroupColor === c
-                            ? 'border-[var(--on-surface)] ring-2 ring-[var(--primary)]/60'
-                            : 'border-[var(--glass-btn-border)]'
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
+                    {COUNT_COLORS.map((c) => {
+                      const colorLabel = COUNT_COLOR_KEYS[c] ? t(COUNT_COLOR_KEYS[c]) : c;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          data-swatch="true"
+                          data-tooltip={colorLabel}
+                          aria-label={colorLabel}
+                          onClick={() => setNewGroupColor(c)}
+                          className={`h-5 w-5 rounded-full border ${
+                            newGroupColor === c
+                              ? 'border-[var(--on-surface)] ring-2 ring-[var(--primary)]/60'
+                              : 'border-[var(--glass-btn-border)]'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      );
+                    })}
                   </div>
 
                   <select
@@ -706,6 +744,8 @@ export function SideDrawer({
 
                         <button
                           type="button"
+                          data-tooltip={t('common.delete')}
+                          aria-label={t('common.delete')}
                           onClick={() => onDeleteCountGroup(grp.id)}
                           className="liquid-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--error)]"
                         >
@@ -777,6 +817,8 @@ export function SideDrawer({
                         {onDelete && (
                           <button
                             type="button"
+                            data-tooltip={t('common.delete')}
+                            aria-label={t('common.delete')}
                             onClick={() => onDelete(m.id)}
                             className="text-[var(--error)] hover:opacity-80"
                           >

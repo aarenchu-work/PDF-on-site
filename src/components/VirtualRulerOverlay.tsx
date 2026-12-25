@@ -157,7 +157,8 @@ export function VirtualRulerOverlay({
       {/* Left Rotation Handle */}
       <button
         type="button"
-        title={t('ruler.rotateHandleHint')}
+        data-tooltip={t('ruler.rotateHandleHint')}
+        aria-label={t('ruler.rotateHandleHint')}
         onPointerDown={handleRotateHandlePointerDown}
         onPointerMove={handleRotateHandlePointerMove}
         onPointerUp={handleRotateHandlePointerUp}
@@ -170,7 +171,8 @@ export function VirtualRulerOverlay({
       {/* Right Rotation Handle */}
       <button
         type="button"
-        title={t('ruler.rotateHandleHint')}
+        data-tooltip={t('ruler.rotateHandleHint')}
+        aria-label={t('ruler.rotateHandleHint')}
         onPointerDown={handleRotateHandlePointerDown}
         onPointerMove={handleRotateHandlePointerMove}
         onPointerUp={handleRotateHandlePointerUp}
@@ -235,6 +237,7 @@ export function VirtualRulerOverlay({
           >
             <button
               type="button"
+              data-tooltip={t('ruler.rotateMinusOne')}
               onClick={() => onRotateDeltaDeg(-1)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
@@ -242,7 +245,7 @@ export function VirtualRulerOverlay({
             </button>
             <button
               type="button"
-              title={t('ruler.negFortyFiveDegTitle')}
+              data-tooltip={t('ruler.negFortyFiveDegTitle')}
               onClick={() => onSetExactDeg(-45)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
@@ -250,7 +253,7 @@ export function VirtualRulerOverlay({
             </button>
             <button
               type="button"
-              title={t('ruler.zeroDegTitle')}
+              data-tooltip={t('ruler.zeroDegTitle')}
               onClick={() => onSetExactDeg(0)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
@@ -288,6 +291,7 @@ export function VirtualRulerOverlay({
             ) : (
               <button
                 type="button"
+                data-tooltip={t('ruler.editAngleHint')}
                 onClick={() => {
                   setAngleInput(displayDeg.toFixed(1));
                   setEditingAngle(true);
@@ -302,7 +306,7 @@ export function VirtualRulerOverlay({
 
             <button
               type="button"
-              title={ruler.angleSnapEnabled ? t('ruler.snapOn') : t('ruler.snapOff')}
+              data-tooltip={ruler.angleSnapEnabled ? t('ruler.snapOn') : t('ruler.snapOff')}
               onClick={onToggleAngleSnap}
               className={`inline-flex h-5 items-center gap-0.5 rounded-full border px-1.5 text-[10px] font-medium ${
                 ruler.angleSnapEnabled
@@ -321,7 +325,7 @@ export function VirtualRulerOverlay({
           >
             <button
               type="button"
-              title={t('ruler.fortyFiveDegTitle')}
+              data-tooltip={t('ruler.fortyFiveDegTitle')}
               onClick={() => onSetExactDeg(45)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
@@ -329,7 +333,7 @@ export function VirtualRulerOverlay({
             </button>
             <button
               type="button"
-              title={t('ruler.ninetyDegTitle')}
+              data-tooltip={t('ruler.ninetyDegTitle')}
               onClick={() => onSetExactDeg(90)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
@@ -337,6 +341,7 @@ export function VirtualRulerOverlay({
             </button>
             <button
               type="button"
+              data-tooltip={t('ruler.rotatePlusOne')}
               onClick={() => onRotateDeltaDeg(1)}
               className="liquid-glass-btn tabular-nums h-6 rounded-full px-2 text-[11px] font-medium"
             >
