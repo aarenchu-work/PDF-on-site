@@ -42,6 +42,12 @@ import { drawAnnotationItem } from '../utils/canvasRenderers';
 import { VirtualRulerOverlay } from './VirtualRulerOverlay';
 import { LoupeOverlay } from './LoupeOverlay';
 import type { CalibrationPickingSession } from './CalibrationModal';
+import {
+  TOUCH_TAP_MAX_MOVE_PX,
+  TOUCH_TOOL_DISAMBIGUATION_MS,
+  computeTwoFingerPanZoom,
+  shouldDeferTouchToolUntilUp,
+} from '../utils/touchGesture';
 
 const MM_PER_PDF_PT = 25.4 / 72;
 const RULER_HALF_WIDTH_PX = 34;
@@ -110,6 +116,18 @@ interface DraftShape {
 }
 
 type TouchGestureMode = 'none' | 'pan_zoom' | 'ruler_single' | 'ruler_two';
+
+interface PendingTouchTool {
+  pointerId: number;
+  startPt: Vec2;
+  latestPt: Vec2;
+  bufferedMoves: Array<{
+    screenPt: Vec2;
+    coalescedScreenPts: Vec2[];
+  }>;
+  timerId: number | null;
+  deferUntilUp: boolean;
+}
 
 export function PdfCanvasViewport({
   pdfDoc,
@@ -196,6 +214,24 @@ export function PdfCanvasViewport({
     pointerId: number;
     mode: 'calib' | 'align';
   } | null>(null);
+  const pendingTouchToolRef = useRef<PendingTouchTool | null>(null);
+
+  const applyViewport = useCallback(
+    (next: ViewportState) => {
+      vpRef.current = next;
+      onViewportChange(next);
+    },
+    [onViewportChange]
+  );
+
+  const cancelPendingTouchTool = useCallback(() => {
+    const pending = pendingTouchToolRef.current;
+    if (!pending) return;
+    if (pending.timerId !== null) {
+      window.clearTimeout(pending.timerId);
+    }
+    pendingTouchToolRef.current = null;
+  }, []);
 
   const countGroupsMap = useMemo(
     () => new Map(countGroups.map((g) => [g.id, g])),
@@ -848,7 +884,7 @@ export function PdfCanvasViewport({
   );
 
   const extendToolAction = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>, screenPt: Vec2) => {
+    (screenPt: Vec2, coalescedScreenPts?: Vec2[]) => {
       const vp = vpRef.current;
       const pdfPt = screenToPdf(vp, screenPt);
 
@@ -904,14 +940,12 @@ export function PdfCanvasViewport({
         return;
       }
 
-      const nativeEv = e.nativeEvent;
-      const coalesced =
-        typeof nativeEv.getCoalescedEvents === 'function'
-          ? nativeEv.getCoalescedEvents()
-          : [nativeEv];
+      const localPoints =
+        coalescedScreenPts && coalescedScreenPts.length > 0
+          ? coalescedScreenPts
+          : [screenPt];
       const appended: Vec2[] = [];
-      for (const sub of coalesced) {
-        const local = getLocalPoint(sub.clientX, sub.clientY);
+      for (const local of localPoints) {
         const p = screenToPdf(vp, local);
         const prev =
           appended.length > 0
@@ -933,13 +967,109 @@ export function PdfCanvasViewport({
     },
     [
       activeTool,
-      getLocalPoint,
       getRulerSpec,
       onMoveAnnotation,
       orthoSnapEnabled,
       tryEraseAt,
     ]
   );
+
+  const beginToolActionRef = useRef(beginToolAction);
+  beginToolActionRef.current = beginToolAction;
+  const extendToolActionRef = useRef(extendToolAction);
+  extendToolActionRef.current = extendToolAction;
+  const calibrationPickRef = useRef(calibrationPick);
+  calibrationPickRef.current = calibrationPick;
+  const orthoSnapRef = useRef(orthoSnapEnabled);
+  orthoSnapRef.current = orthoSnapEnabled;
+
+  const cancelActiveTouchTool = useCallback(() => {
+    cancelPendingTouchTool();
+    if (activeDrawPointerIdRef.current !== null) {
+      activeDrawPointerIdRef.current = null;
+      draftShapeRef.current = null;
+      dragMoveSelectedRef.current = null;
+      dragStartScreenRef.current = null;
+      rulerEdgeLockRef.current = null;
+      erasedInDragRef.current.clear();
+      setDraftShape(null);
+      setActiveSnapEdge(0);
+      setLoupeActive(false);
+    }
+    if (activePickPressRef.current !== null) {
+      activePickPressRef.current = null;
+      setLoupeActive(false);
+    }
+  }, [cancelPendingTouchTool]);
+
+  const flushPendingTouchTool = useCallback((pointerId: number, isPointerUp: boolean) => {
+    const pending = pendingTouchToolRef.current;
+    if (!pending || pending.pointerId !== pointerId) return;
+    if (pending.timerId !== null) {
+      window.clearTimeout(pending.timerId);
+    }
+    pendingTouchToolRef.current = null;
+
+    if (pending.deferUntilUp) {
+      if (!isPointerUp) return;
+      const moveDist = Math.hypot(
+        pending.latestPt.x - pending.startPt.x,
+        pending.latestPt.y - pending.startPt.y
+      );
+      if (moveDist <= TOUCH_TAP_MAX_MOVE_PX) {
+        beginToolActionRef.current(pointerId, pending.latestPt);
+      }
+      return;
+    }
+
+    beginToolActionRef.current(pointerId, pending.startPt);
+    if (
+      activeDrawPointerIdRef.current === pointerId ||
+      activePickPressRef.current?.pointerId === pointerId
+    ) {
+      for (const move of pending.bufferedMoves) {
+        if (activePickPressRef.current?.pointerId === pointerId) {
+          const vp = vpRef.current;
+          let pdfPt = screenToPdf(vp, move.screenPt);
+          const calib = calibrationPickRef.current;
+          if (
+            activePickPressRef.current.mode === 'calib' &&
+            calib &&
+            orthoSnapRef.current &&
+            calib.pendingStart
+          ) {
+            pdfPt = snapOrtho45(calib.pendingStart, pdfPt);
+          }
+          setHoverInfo({
+            pdf: pdfPt,
+            screen: {
+              x: pdfPt.x * vp.zoom + vp.offset_x,
+              y: pdfPt.y * vp.zoom + vp.offset_y,
+            },
+          });
+        } else if (activeDrawPointerIdRef.current === pointerId) {
+          extendToolActionRef.current(move.screenPt, move.coalescedScreenPts);
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    cancelPendingTouchTool();
+  }, [activeTool, cancelPendingTouchTool, fingerDrawMode]);
+
+  useEffect(() => {
+    const handleWindowBlur = () => {
+      cancelPendingTouchTool();
+      touchesRef.current.clear();
+      touchModeRef.current = 'none';
+    };
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      cancelPendingTouchTool();
+    };
+  }, [cancelPendingTouchTool]);
 
   const finishToolAction = useCallback(
     (endScreenPt: Vec2) => {
@@ -1092,8 +1222,31 @@ export function PdfCanvasViewport({
             return;
           }
 
-          if (calibrationPick || alignPick || (fingerDrawMode && activeTool !== 'pan')) {
-            beginToolAction(e.pointerId, pt);
+          if (
+            (calibrationPick || alignPick || (fingerDrawMode && activeTool !== 'pan')) &&
+            activeDrawPointerIdRef.current === null &&
+            activePickPressRef.current === null
+          ) {
+            const deferUntilUp = shouldDeferTouchToolUntilUp({
+              activeTool,
+              calibrationPickActive: Boolean(calibrationPick),
+              alignPickActive: Boolean(alignPick),
+              hasPendingMeasureStart: pendingMeasureStart !== null,
+            });
+            cancelPendingTouchTool();
+            const timerId = deferUntilUp
+              ? null
+              : window.setTimeout(() => {
+                  flushPendingTouchTool(e.pointerId, false);
+                }, TOUCH_TOOL_DISAMBIGUATION_MS);
+            pendingTouchToolRef.current = {
+              pointerId: e.pointerId,
+              startPt: pt,
+              latestPt: pt,
+              bufferedMoves: [],
+              timerId,
+              deferUntilUp,
+            };
             return;
           }
 
@@ -1102,14 +1255,7 @@ export function PdfCanvasViewport({
         }
 
         if (touchesRef.current.size >= 2) {
-          if (activeDrawPointerIdRef.current !== null) {
-            activeDrawPointerIdRef.current = null;
-            draftShapeRef.current = null;
-            rulerEdgeLockRef.current = null;
-            setDraftShape(null);
-            setActiveSnapEdge(0);
-            setLoupeActive(false);
-          }
+          cancelActiveTouchTool();
 
           const entries = Array.from(touchesRef.current.values());
           const p1Pdf = screenToPdf(vp, entries[0]);
@@ -1117,6 +1263,8 @@ export function PdfCanvasViewport({
           const margin = 28 / Math.max(vp.zoom, 0.25);
 
           if (
+            !calibrationPick &&
+            !alignPick &&
             spec &&
             (touchModeRef.current === 'ruler_single' ||
               rulerContainsPoint(spec, p1Pdf, margin) ||
@@ -1130,7 +1278,19 @@ export function PdfCanvasViewport({
         }
       }
     },
-    [activeTool, alignPick, beginToolAction, calibrationPick, fingerDrawMode, getLocalPoint, getRulerSpec]
+    [
+      activeTool,
+      alignPick,
+      beginToolAction,
+      calibrationPick,
+      cancelActiveTouchTool,
+      cancelPendingTouchTool,
+      fingerDrawMode,
+      flushPendingTouchTool,
+      getLocalPoint,
+      getRulerSpec,
+      pendingMeasureStart,
+    ]
   );
 
   const handlePointerMove = useCallback(
@@ -1167,7 +1327,30 @@ export function PdfCanvasViewport({
         }
       }
 
+      if (pendingTouchToolRef.current?.pointerId === e.pointerId) {
+        if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
+          touchesRef.current.set(e.pointerId, pt);
+        }
+        const nativeEv = e.nativeEvent;
+        const coalesced =
+          typeof nativeEv.getCoalescedEvents === 'function'
+            ? nativeEv.getCoalescedEvents()
+            : [nativeEv];
+        const coalescedScreenPts = coalesced.map((sub) =>
+          getLocalPoint(sub.clientX, sub.clientY)
+        );
+        pendingTouchToolRef.current.latestPt = pt;
+        pendingTouchToolRef.current.bufferedMoves.push({
+          screenPt: pt,
+          coalescedScreenPts,
+        });
+        return;
+      }
+
       if (activePickPressRef.current?.pointerId === e.pointerId) {
+        if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
+          touchesRef.current.set(e.pointerId, pt);
+        }
         const nextScreen = {
           x: pdfPt.x * vp.zoom + vp.offset_x,
           y: pdfPt.y * vp.zoom + vp.offset_y,
@@ -1177,7 +1360,18 @@ export function PdfCanvasViewport({
       }
 
       if (activeDrawPointerIdRef.current === e.pointerId) {
-        extendToolAction(e, pt);
+        if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
+          touchesRef.current.set(e.pointerId, pt);
+        }
+        const nativeEv = e.nativeEvent;
+        const coalesced =
+          typeof nativeEv.getCoalescedEvents === 'function'
+            ? nativeEv.getCoalescedEvents()
+            : [nativeEv];
+        extendToolAction(
+          pt,
+          coalesced.map((sub) => getLocalPoint(sub.clientX, sub.clientY))
+        );
         return;
       }
 
@@ -1251,7 +1445,7 @@ export function PdfCanvasViewport({
         if (prevTouches.size === 1) {
           const prev = prevTouches.get(e.pointerId)!;
           prevTouches.set(e.pointerId, pt);
-          onViewportChange({
+          applyViewport({
             ...vp,
             offset_x: vp.offset_x + (pt.x - prev.x),
             offset_y: vp.offset_y + (pt.y - prev.y),
@@ -1263,37 +1457,25 @@ export function PdfCanvasViewport({
           const entries = Array.from(prevTouches.entries());
           const [id1, p1] = entries[0];
           const [id2, p2] = entries[1];
-          const oldCenter = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
-          const oldDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
 
           prevTouches.set(e.pointerId, pt);
 
           const np1 = id1 === e.pointerId ? pt : p1;
           const np2 = id2 === e.pointerId ? pt : p2;
-          const newCenter = { x: (np1.x + np2.x) * 0.5, y: (np1.y + np2.y) * 0.5 };
-          const newDist = Math.hypot(np2.x - np1.x, np2.y - np1.y);
 
-          const factor = oldDist > 4 ? newDist / oldDist : 1;
-          const nextZoom = Math.min(Math.max(vp.zoom * factor, 0.08), 20);
-          const applied = nextZoom / vp.zoom;
-
-          onViewportChange({
-            zoom: nextZoom,
-            offset_x: newCenter.x - (oldCenter.x - vp.offset_x) * applied,
-            offset_y: newCenter.y - (oldCenter.y - vp.offset_y) * applied,
-          });
+          applyViewport(computeTwoFingerPanZoom(vp, p1, p2, np1, np2));
         }
       }
     },
     [
       activeTool,
       alignPick,
+      applyViewport,
       calibrationPick,
       extendToolAction,
       getLocalPoint,
       getRulerSpec,
       onRulerChange,
-      onViewportChange,
       orthoSnapEnabled,
     ]
   );
@@ -1301,6 +1483,15 @@ export function PdfCanvasViewport({
   const handlePointerUpOrCancel = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const pt = getLocalPoint(e.clientX, e.clientY);
+
+      if (pendingTouchToolRef.current?.pointerId === e.pointerId) {
+        if (e.type === 'pointercancel') {
+          cancelPendingTouchTool();
+        } else {
+          pendingTouchToolRef.current.latestPt = pt;
+          flushPendingTouchTool(e.pointerId, true);
+        }
+      }
 
       if (activePickPressRef.current?.pointerId === e.pointerId) {
         const mode = activePickPressRef.current.mode;
@@ -1338,7 +1529,9 @@ export function PdfCanvasViewport({
     },
     [
       calibrationPick,
+      cancelPendingTouchTool,
       finishToolAction,
+      flushPendingTouchTool,
       getLocalPoint,
       onAlignPointTap,
       onCalibrationPointTap,
@@ -1355,13 +1548,13 @@ export function PdfCanvasViewport({
       const nextZoom = Math.min(Math.max(vp.zoom * factor, 0.08), 20);
       const applied = nextZoom / vp.zoom;
 
-      onViewportChange({
+      applyViewport({
         zoom: nextZoom,
         offset_x: pt.x - (pt.x - vp.offset_x) * applied,
         offset_y: pt.y - (pt.y - vp.offset_y) * applied,
       });
     },
-    [getLocalPoint, onViewportChange]
+    [applyViewport, getLocalPoint]
   );
 
   const relScale = committedViewport.zoom > 0 ? viewport.zoom / committedViewport.zoom : 1;

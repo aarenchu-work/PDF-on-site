@@ -1374,10 +1374,13 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            aria-pressed={fingerDrawMode}
             title={fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             onClick={() => setFingerDrawMode((prev) => !prev)}
-            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
-              fingerDrawMode ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
+            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs ${
+              fingerDrawMode
+                ? 'liquid-glass-cta font-semibold'
+                : 'liquid-glass-btn font-medium'
             }`}
           >
             <Hand className="h-3.5 w-3.5" />
