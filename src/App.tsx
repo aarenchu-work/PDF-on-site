@@ -158,7 +158,6 @@ export function App() {
               prev.map((p) => (p.id === updated.id ? updated : p))
             );
           }}
-          onToggleLanguage={handleToggleLanguage}
         />
         <HoverTooltipOverlay />
       </>

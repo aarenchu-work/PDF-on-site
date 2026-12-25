@@ -82,10 +82,11 @@ interface SideDrawerProps {
   onDeleteCountGroup: (groupId: string) => void;
   timeFilter: TimeHighlightFilter;
   onTimeFilterChange: (next: TimeHighlightFilter) => void;
-  selectedAnnotation: AnnotationRecord | null;
-  onUpdateAnnotationPeriod: (annotationId: string, period: TimePeriod) => void;
-  onTransferAnnotationLayer: (annotationId: string, targetLayerId: string) => void;
-  onCopySelectedAnnotation: (annotation: AnnotationRecord) => void;
+  selectedAnnotations: AnnotationRecord[];
+  onUpdateAnnotationsPeriod: (annotationIds: string[], period: TimePeriod) => void;
+  onTransferAnnotationsLayer: (annotationIds: string[], targetLayerId: string) => void;
+  onCopySelectedAnnotations: (annotations: AnnotationRecord[]) => void;
+  onDeleteAnnotationsByIds: (annotationIds: string[]) => void;
   onDeleteAnnotationById: (annotationId: string) => void;
   temporaryMeasurements?: AnnotationRecord[];
   onDeleteTemporaryMeasurement?: (id: string) => void;
@@ -162,10 +163,11 @@ export function SideDrawer({
   onDeleteCountGroup,
   timeFilter,
   onTimeFilterChange,
-  selectedAnnotation,
-  onUpdateAnnotationPeriod,
-  onTransferAnnotationLayer,
-  onCopySelectedAnnotation,
+  selectedAnnotations,
+  onUpdateAnnotationsPeriod,
+  onTransferAnnotationsLayer,
+  onCopySelectedAnnotations,
+  onDeleteAnnotationsByIds,
   onDeleteAnnotationById,
   temporaryMeasurements = [],
   onDeleteTemporaryMeasurement,
@@ -840,82 +842,113 @@ export function SideDrawer({
               {t('time.section')}
             </h3>
 
-            {selectedAnnotation && (
-              <div className="liquid-glass-card space-y-2.5 rounded-2xl border-[var(--primary)]/60 p-3">
-                <div className="text-xs font-semibold text-[var(--on-surface)]">
-                  {t('time.selectedTitle')}
-                </div>
-                <div className="flex items-center justify-between text-xs text-[var(--on-surface-muted)]">
-                  <span>{t('time.selectedDate')}</span>
-                  <span className="tabular-nums font-medium text-[var(--on-surface)]">
-                    {selectedAnnotation.dateKey}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[var(--on-surface-muted)]">{t('time.selectedPeriod')}</span>
-                  <div className="flex gap-1">
-                    {(['AM', 'PM'] as const).map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => onUpdateAnnotationPeriod(selectedAnnotation.id, p)}
-                        className={`h-7 rounded-full px-3 text-xs font-medium ${
-                          selectedAnnotation.period === p
-                            ? 'liquid-glass-btn-active'
-                            : 'liquid-glass-btn'
-                        }`}
-                      >
-                        {p === 'AM' ? t('time.am') : t('time.pm')}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            {selectedAnnotations.length > 0 && (() => {
+              const selectedIds = selectedAnnotations.map((a) => a.id);
+              const uniqueDates = Array.from(new Set(selectedAnnotations.map((a) => a.dateKey))).sort();
+              const dateDisplay =
+                uniqueDates.length === 1
+                  ? uniqueDates[0]
+                  : `${uniqueDates[0]} ~ ${uniqueDates[uniqueDates.length - 1]}`;
+              const allAm = selectedAnnotations.every((a) => a.period === 'AM');
+              const allPm = selectedAnnotations.every((a) => a.period === 'PM');
+              const uniqueLayers = new Set(selectedAnnotations.map((a) => a.layerId));
+              const commonLayerId =
+                uniqueLayers.size === 1 ? selectedAnnotations[0].layerId : '';
 
-                <div className="space-y-1 text-xs">
-                  <span className="text-[var(--on-surface-muted)]">
-                    {t('editor.transferLayer')}
-                  </span>
-                  <select
-                    value={selectedAnnotation.layerId}
-                    onChange={(e) =>
-                      onTransferAnnotationLayer(selectedAnnotation.id, e.target.value)
-                    }
-                    className="liquid-glass-input h-8 w-full rounded-xl px-2 text-xs"
-                  >
-                    {visiblePageLayers
-                      .filter((l) => !l.locked)
-                      .map((l) => (
+              return (
+                <div className="liquid-glass-card space-y-2.5 rounded-2xl border-[var(--primary)]/60 p-3">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--on-surface)]">
+                    <span>{t('time.selectedTitle')}</span>
+                    {selectedAnnotations.length > 1 && (
+                      <span className="tabular-nums rounded-full bg-[var(--glass-well-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--on-surface-muted)]">
+                        {t('time.itemsCount', { count: selectedAnnotations.length })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-[var(--on-surface-muted)]">
+                    <span>{t('time.selectedDate')}</span>
+                    <span className="tabular-nums font-medium text-[var(--on-surface)]">
+                      {dateDisplay}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[var(--on-surface-muted)]">{t('time.selectedPeriod')}</span>
+                    <div className="flex gap-1">
+                      {(['AM', 'PM'] as const).map((p) => {
+                        const isActive = p === 'AM' ? allAm : allPm;
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => onUpdateAnnotationsPeriod(selectedIds, p)}
+                            className={`h-7 rounded-full px-3 text-xs font-medium ${
+                              isActive ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
+                            }`}
+                          >
+                            {p === 'AM' ? t('time.am') : t('time.pm')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-xs">
+                    <span className="text-[var(--on-surface-muted)]">
+                      {t('editor.transferLayer')}
+                    </span>
+                    <select
+                      value={commonLayerId}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          onTransferAnnotationsLayer(selectedIds, e.target.value);
+                        }
+                      }}
+                      className="liquid-glass-input h-8 w-full rounded-xl px-2 text-xs"
+                    >
+                      {commonLayerId === '' && (
                         <option
-                          key={l.id}
-                          value={l.id}
+                          value=""
+                          disabled
                           style={{ backgroundColor: 'var(--glass-option-bg)' }}
                         >
-                          {l.name}
+                          {t('layers.mixedLayers')}
                         </option>
-                      ))}
-                  </select>
-                </div>
+                      )}
+                      {visiblePageLayers
+                        .filter((l) => !l.locked)
+                        .map((l) => (
+                          <option
+                            key={l.id}
+                            value={l.id}
+                            style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                          >
+                            {l.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
 
-                <div className="grid grid-cols-2 gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onCopySelectedAnnotation(selectedAnnotation)}
-                    className="liquid-glass-btn flex h-8 items-center justify-center gap-1 rounded-full text-xs font-medium"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    {t('editor.copySelected')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteAnnotationById(selectedAnnotation.id)}
-                    className="flex h-8 items-center justify-center gap-1 rounded-full border border-[var(--error)]/55 bg-[#fb7185]/15 text-xs font-medium text-[var(--error-text)] hover:bg-[#fb7185]/25"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t('common.delete')}
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onCopySelectedAnnotations(selectedAnnotations)}
+                      className="liquid-glass-btn flex h-8 items-center justify-center gap-1 rounded-full text-xs font-medium"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {t('editor.copySelected')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteAnnotationsByIds(selectedIds)}
+                      className="flex h-8 items-center justify-center gap-1 rounded-full border border-[var(--error)]/55 bg-[#fb7185]/15 text-xs font-medium text-[var(--error-text)] hover:bg-[#fb7185]/25"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t('common.delete')}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Time Precision & Display Mode */}
             <div className="liquid-glass-card space-y-3 rounded-2xl p-3">

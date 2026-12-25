@@ -1,11 +1,14 @@
 import type { AnnotationRecord } from '../types/models';
 
-let clipboardItem: AnnotationRecord | null = null;
+let clipboardItems: AnnotationRecord[] = [];
 
-export function setAnnotationClipboard(item: AnnotationRecord | null) {
-  clipboardItem = item ? { ...item, points: item.points.map((p) => ({ ...p })) } : null;
+export function setAnnotationClipboard(items: AnnotationRecord[]) {
+  clipboardItems = items.map((item) => ({
+    ...item,
+    points: item.points.map((p) => ({ ...p })),
+  }));
 }
 
-export function getAnnotationClipboard(): AnnotationRecord | null {
-  return clipboardItem;
+export function getAnnotationClipboard(): AnnotationRecord[] {
+  return clipboardItems;
 }

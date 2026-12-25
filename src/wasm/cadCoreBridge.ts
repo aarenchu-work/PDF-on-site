@@ -219,18 +219,27 @@ export function screenToPdf(vp: ViewportState, pt: Vec2): Vec2 {
   return { x: (pt.x - vp.offset_x) / safeZoom, y: (pt.y - vp.offset_y) / safeZoom };
 }
 
-export function snapOrtho45(anchor: Vec2, target: Vec2): Vec2 {
-  if (wasmExports) return wasmExports.wasm_snap_ortho_45(anchor, target);
+/**
+ * Snaps `target` relative to `anchor` onto the nearest `stepDeg`-degree increment.
+ * Returns `target` unchanged when `stepDeg <= 0`.
+ */
+export function snapOrthoStep(anchor: Vec2, target: Vec2, stepDeg: number): Vec2 {
+  if (stepDeg <= 0) return target;
+  if (stepDeg === 45 && wasmExports) return wasmExports.wasm_snap_ortho_45(anchor, target);
   const dx = target.x - anchor.x;
   const dy = target.y - anchor.y;
   const len = Math.hypot(dx, dy);
   if (len < 1e-6) return target;
-  const step = Math.PI / 4;
+  const step = (stepDeg * Math.PI) / 180;
   const snappedAngle = Math.round(Math.atan2(dy, dx) / step) * step;
   return {
     x: anchor.x + len * Math.cos(snappedAngle),
     y: anchor.y + len * Math.sin(snappedAngle),
   };
+}
+
+export function snapOrtho45(anchor: Vec2, target: Vec2): Vec2 {
+  return snapOrthoStep(anchor, target, 45);
 }
 
 export function measureDistanceMm(a: Vec2, b: Vec2, mmPerPt: number): number {

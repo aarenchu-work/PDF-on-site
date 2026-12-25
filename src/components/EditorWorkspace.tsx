@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, ComponentType } from 'react';
+import type { ComponentType } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,7 +11,7 @@ import {
   PenTool,
   Highlighter,
   Eraser,
-  MousePointer2,
+  SquareDashed,
   Hand,
   Ruler,
   Crosshair,
@@ -21,14 +21,13 @@ import {
   Square,
   Circle,
   Cloud,
-  Languages,
   Undo2,
   Redo2,
   AlertTriangle,
   Compass,
   Save,
-  FileUp,
   ClipboardPaste,
+  Shapes,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -47,6 +46,7 @@ import type {
   LengthUnit,
   MeasureMode,
   OcgLayerInfo,
+  OrthoSnapDeg,
   PageConfigRecord,
   ProjectRecord,
   SimilarityTransform2D,
@@ -74,7 +74,6 @@ import {
   listProjectLayers,
   listProjectPageConfigs,
   listProjectVersionNodes,
-  replaceProjectPdfBinary,
   saveAnnotation,
   saveAnnotationsBulk,
   saveCountGroup,
@@ -125,7 +124,6 @@ interface EditorWorkspaceProps {
   onToggleGlassTheme: () => void;
   onBack: () => void;
   onProjectUpdated: (updated: ProjectRecord) => void;
-  onToggleLanguage: (next: Language) => void;
 }
 
 export function EditorWorkspace({
@@ -134,14 +132,11 @@ export function EditorWorkspace({
   onToggleGlassTheme,
   onBack,
   onProjectUpdated,
-  onToggleLanguage,
 }: EditorWorkspaceProps) {
   const { t, i18n } = useTranslation();
   const currentLang: Language = i18n.language === 'en' ? 'en' : 'zh-TW';
-  const replacePdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
-  const [pdfReloadToken, setPdfReloadToken] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(project.lastOpenedPage || 1);
   const [ocgLayers, setOcgLayers] = useState<OcgLayerInfo[]>([]);
   const [pageConfig, setPageConfig] = useState<PageConfigRecord>({
@@ -168,14 +163,17 @@ export function EditorWorkspace({
 
   const [undoStack, setUndoStack] = useState<HistoryCommand[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryCommand[]>([]);
-  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
-  const [hasClipboard, setHasClipboard] = useState<boolean>(() => Boolean(getAnnotationClipboard()));
+  const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([]);
+  const [hasClipboard, setHasClipboard] = useState<boolean>(
+    () => getAnnotationClipboard().length > 0
+  );
 
   const [versionNodes, setVersionNodes] = useState<VersionNodeRecord[]>([]);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('layers');
   const [fingerDrawMode, setFingerDrawMode] = useState<boolean>(false);
-  const [orthoSnapEnabled, setOrthoSnapEnabled] = useState<boolean>(false);
+  const [orthoSnapDeg, setOrthoSnapDeg] = useState<OrthoSnapDeg>(0);
+  const [penAutoShapeEnabled, setPenAutoShapeEnabled] = useState<boolean>(true);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('pen');
   const [eraserMode, setEraserMode] = useState<EraserMode>('object');
@@ -281,7 +279,7 @@ export function EditorWorkspace({
       active = false;
       if (loadedDoc) void loadedDoc.destroy();
     };
-  }, [project.id, pdfReloadToken, refreshProjectMeta]);
+  }, [project.id, refreshProjectMeta]);
 
   // Temporary measurements are visible only while Measure tool stays active on the current page
   useEffect(() => {
@@ -299,7 +297,7 @@ export function EditorWorkspace({
     let cancelled = false;
     setUndoStack([]);
     setRedoStack([]);
-    setSelectedAnnotationId(null);
+    setSelectedAnnotationIds([]);
 
     void Promise.all([
       getPageConfig(project.id, currentPage),
@@ -421,10 +419,11 @@ export function EditorWorkspace({
     [activeCountGroupId, countGroups]
   );
 
-  const selectedAnnotation = useMemo(
-    () => annotations.find((a) => a.id === selectedAnnotationId) ?? null,
-    [annotations, selectedAnnotationId]
-  );
+  const selectedAnnotations = useMemo(() => {
+    if (selectedAnnotationIds.length === 0) return [];
+    const selectedSet = new Set(selectedAnnotationIds);
+    return annotations.filter((a) => selectedSet.has(a.id));
+  }, [annotations, selectedAnnotationIds]);
 
   const hasHiddenOcg = useMemo(
     () => ocgLayers.some((o) => (pageConfig.ocgVisibility[o.id] ?? o.visible) === false),
@@ -915,18 +914,31 @@ export function EditorWorkspace({
     ]
   );
 
-  const handleMoveAnnotation = useCallback((annotationId: string, deltaPdf: Vec2) => {
+  const handleMoveAnnotations = useCallback((annotationIds: string[], deltaPdf: Vec2) => {
+    if (annotationIds.length === 0) return;
+    const idSet = new Set(annotationIds);
     setAnnotations((prev) =>
       prev.map((a) => {
-        if (a.id !== annotationId) return a;
-        const moved: AnnotationRecord = {
+        if (!idSet.has(a.id)) return a;
+        return {
           ...a,
           points: a.points.map((p) => ({ x: p.x + deltaPdf.x, y: p.y + deltaPdf.y })),
         };
-        void saveAnnotation(moved);
-        return moved;
       })
     );
+  }, []);
+
+  const handleCommitMoveAnnotations = useCallback((annotationIds: string[]) => {
+    if (annotationIds.length === 0) return;
+    const idSet = new Set(annotationIds);
+    const moved = annotationsRef.current.filter((a) => idSet.has(a.id));
+    if (moved.length > 0) {
+      setAllProjectAnnotations((prev) => {
+        const movedMap = new Map(moved.map((m) => [m.id, m]));
+        return prev.map((a) => movedMap.get(a.id) ?? a);
+      });
+      void saveAnnotationsBulk(moved);
+    }
   }, []);
 
   const handleEraseHit = useCallback((annotationId: string) => {
@@ -937,8 +949,31 @@ export function EditorWorkspace({
     setAllProjectAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
     setUndoStack((prev) => [...prev, { type: 'delete', annotation: res.removed }]);
     setRedoStack([]);
-    setSelectedAnnotationId((prev) => (prev === annotationId ? null : prev));
+    setSelectedAnnotationIds((prev) => prev.filter((id) => id !== annotationId));
     void deleteAnnotation(annotationId);
+  }, []);
+
+  const handleDeleteAnnotationsByIds = useCallback((annotationIds: string[]) => {
+    if (annotationIds.length === 0) return;
+    const idSet = new Set(annotationIds);
+    const removed = annotationsRef.current.filter((a) => idSet.has(a.id));
+    if (removed.length === 0) return;
+
+    const next = annotationsRef.current.filter((a) => !idSet.has(a.id));
+    annotationsRef.current = next;
+    setAnnotations(next);
+    setAllProjectAnnotations((prev) => prev.filter((a) => !idSet.has(a.id)));
+    setUndoStack((prev) => [
+      ...prev,
+      removed.length === 1
+        ? { type: 'delete', annotation: removed[0] }
+        : { type: 'batch_delete', annotations: removed },
+    ]);
+    setRedoStack([]);
+    setSelectedAnnotationIds((prev) => prev.filter((id) => !idSet.has(id)));
+    for (const item of removed) {
+      void deleteAnnotation(item.id);
+    }
   }, []);
 
   const handleErasePathSplit = useCallback(
@@ -959,7 +994,7 @@ export function EditorWorkspace({
       ]);
       setUndoStack((prev) => [...prev, { type: 'replace', removed, added }]);
       setRedoStack([]);
-      setSelectedAnnotationId((prev) => (prev === removedId ? null : prev));
+      setSelectedAnnotationIds((prev) => prev.filter((id) => id !== removedId));
 
       void deleteAnnotation(removedId);
       if (added.length > 0) void saveAnnotationsBulk(added);
@@ -967,42 +1002,69 @@ export function EditorWorkspace({
     []
   );
 
-  const handleUpdateAnnotationPeriod = useCallback(
-    (annotationId: string, period: TimePeriod) => {
-      const before = annotations.find((a) => a.id === annotationId);
-      if (!before || before.period === period) return;
-      const after: AnnotationRecord = { ...before, period, periodManuallySet: true };
-      setAnnotations((prev) => prev.map((a) => (a.id === annotationId ? after : a)));
-      setUndoStack((prev) => [...prev, { type: 'update', before, after }]);
+  const handleUpdateAnnotationsPeriod = useCallback(
+    (annotationIds: string[], period: TimePeriod) => {
+      const idSet = new Set(annotationIds);
+      const pairs: Array<{ before: AnnotationRecord; after: AnnotationRecord }> = [];
+      for (const a of annotations) {
+        if (idSet.has(a.id) && a.period !== period) {
+          pairs.push({ before: a, after: { ...a, period, periodManuallySet: true } });
+        }
+      }
+      if (pairs.length === 0) return;
+
+      const afterMap = new Map(pairs.map((p) => [p.after.id, p.after]));
+      setAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      setAllProjectAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      setUndoStack((prev) => [
+        ...prev,
+        pairs.length === 1
+          ? { type: 'update', before: pairs[0].before, after: pairs[0].after }
+          : { type: 'batch_update', pairs },
+      ]);
       setRedoStack([]);
-      void saveAnnotation(after);
+      void saveAnnotationsBulk(pairs.map((p) => p.after));
     },
     [annotations]
   );
 
-  const handleTransferAnnotationLayer = useCallback(
-    (annotationId: string, targetLayerId: string) => {
-      const before = annotations.find((a) => a.id === annotationId);
-      if (!before || before.layerId === targetLayerId) return;
-      const after: AnnotationRecord = { ...before, layerId: targetLayerId };
-      setAnnotations((prev) => prev.map((a) => (a.id === annotationId ? after : a)));
-      setUndoStack((prev) => [...prev, { type: 'update', before, after }]);
+  const handleTransferAnnotationsLayer = useCallback(
+    (annotationIds: string[], targetLayerId: string) => {
+      const idSet = new Set(annotationIds);
+      const pairs: Array<{ before: AnnotationRecord; after: AnnotationRecord }> = [];
+      for (const a of annotations) {
+        if (idSet.has(a.id) && a.layerId !== targetLayerId) {
+          pairs.push({ before: a, after: { ...a, layerId: targetLayerId } });
+        }
+      }
+      if (pairs.length === 0) return;
+
+      const afterMap = new Map(pairs.map((p) => [p.after.id, p.after]));
+      setAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      setAllProjectAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      setUndoStack((prev) => [
+        ...prev,
+        pairs.length === 1
+          ? { type: 'update', before: pairs[0].before, after: pairs[0].after }
+          : { type: 'batch_update', pairs },
+      ]);
       setRedoStack([]);
-      void saveAnnotation(after);
+      void saveAnnotationsBulk(pairs.map((p) => p.after));
     },
     [annotations]
   );
 
-  const handleCopySelectedAnnotation = useCallback((ann: AnnotationRecord) => {
-    setAnnotationClipboard(ann);
+  const handleCopySelectedAnnotations = useCallback((items: AnnotationRecord[]) => {
+    if (items.length === 0) return;
+    setAnnotationClipboard(items);
     setHasClipboard(true);
   }, []);
 
   const handlePasteInPlace = useCallback(() => {
-    const clip = getAnnotationClipboard();
-    if (!clip || !activeLayer || !activeLayer.visible || activeLayer.locked) return;
+    const clips = getAnnotationClipboard();
+    if (clips.length === 0 || !activeLayer || !activeLayer.visible || activeLayer.locked) return;
     const ts = createTimestampMeta(timeFilter.newAnnotationPeriodOverride);
-    const pasted: AnnotationRecord = {
+    const pastedItems: AnnotationRecord[] = clips.map((clip) => ({
       ...clip,
       id: crypto.randomUUID(),
       projectId: project.id,
@@ -1010,13 +1072,18 @@ export function EditorWorkspace({
       layerId: activeLayer.id,
       points: clip.points.map((p) => ({ ...p })),
       ...ts,
-    };
-    setAnnotations((prev) => [...prev, pasted]);
-    setAllProjectAnnotations((prev) => [...prev, pasted]);
-    setUndoStack((prev) => [...prev, { type: 'add', annotation: pasted }]);
+    }));
+    setAnnotations((prev) => [...prev, ...pastedItems]);
+    setAllProjectAnnotations((prev) => [...prev, ...pastedItems]);
+    setUndoStack((prev) => [
+      ...prev,
+      pastedItems.length === 1
+        ? { type: 'add', annotation: pastedItems[0] }
+        : { type: 'batch_add', annotations: pastedItems },
+    ]);
     setRedoStack([]);
-    setSelectedAnnotationId(pasted.id);
-    void saveAnnotation(pasted);
+    setSelectedAnnotationIds(pastedItems.map((p) => p.id));
+    void saveAnnotationsBulk(pastedItems);
   }, [activeLayer, currentPage, project.id, timeFilter.newAnnotationPeriodOverride]);
 
   const handleUndo = useCallback(() => {
@@ -1027,9 +1094,14 @@ export function EditorWorkspace({
     setAnnotations((prev) => applyHistoryUndo(prev, cmd));
 
     if (cmd.type === 'add') void deleteAnnotation(cmd.annotation.id);
-    else if (cmd.type === 'delete') void saveAnnotation(cmd.annotation);
+    else if (cmd.type === 'batch_add') {
+      for (const a of cmd.annotations) void deleteAnnotation(a.id);
+    } else if (cmd.type === 'delete') void saveAnnotation(cmd.annotation);
+    else if (cmd.type === 'batch_delete') void saveAnnotationsBulk(cmd.annotations);
     else if (cmd.type === 'update') void saveAnnotation(cmd.before);
-    else {
+    else if (cmd.type === 'batch_update') {
+      void saveAnnotationsBulk(cmd.pairs.map((p) => p.before));
+    } else {
       for (const a of cmd.added) void deleteAnnotation(a.id);
       void saveAnnotation(cmd.removed);
     }
@@ -1043,9 +1115,14 @@ export function EditorWorkspace({
     setAnnotations((prev) => applyHistoryRedo(prev, cmd));
 
     if (cmd.type === 'add') void saveAnnotation(cmd.annotation);
+    else if (cmd.type === 'batch_add') void saveAnnotationsBulk(cmd.annotations);
     else if (cmd.type === 'delete') void deleteAnnotation(cmd.annotation.id);
-    else if (cmd.type === 'update') void saveAnnotation(cmd.after);
-    else {
+    else if (cmd.type === 'batch_delete') {
+      for (const a of cmd.annotations) void deleteAnnotation(a.id);
+    } else if (cmd.type === 'update') void saveAnnotation(cmd.after);
+    else if (cmd.type === 'batch_update') {
+      void saveAnnotationsBulk(cmd.pairs.map((p) => p.after));
+    } else {
       void deleteAnnotation(cmd.removed.id);
       if (cmd.added.length > 0) void saveAnnotationsBulk(cmd.added);
     }
@@ -1105,37 +1182,6 @@ export function EditorWorkspace({
       setStatusToast({ kind: 'info', text: `${t('saveAs.createCopyBtn')}: ${newName}` });
     },
     [handleCheckoutVersion, project.name, project.id, t, versionNodes]
-  );
-
-  // Replace Base PDF handler
-  const handleReplaceBasePdf = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-
-      // Auto-checkpoint before replacing base PDF
-      const preNode = await createVersionCheckpoint({
-        projectId: project.id,
-        parentId: project.activeVersionNodeId,
-        label: `Before ${file.name}`,
-        note: project.fileName,
-        kind: 'milestone',
-      });
-
-      const buffer = await file.arrayBuffer();
-      const doc = await loadPdfDocument(buffer);
-      const pageCount = doc.numPages;
-      await doc.destroy();
-
-      const updated = await replaceProjectPdfBinary(project.id, buffer, pageCount, file.name);
-      if (updated) {
-        onProjectUpdated({ ...updated, activeVersionNodeId: preNode.id });
-        setPdfReloadToken((n) => n + 1);
-        setStatusToast({ kind: 'info', text: t('editor.replacePdfSuccess') });
-      }
-    },
-    [onProjectUpdated, project.activeVersionNodeId, project.fileName, project.id, t]
   );
 
   // Save As Modal handlers
@@ -1261,11 +1307,10 @@ export function EditorWorkspace({
     icon: ComponentType<{ className?: string }>;
     title: string;
   }[] = [
-    { id: 'pan', icon: Hand, title: t('editor.toolPan') },
+    { id: 'select', icon: SquareDashed, title: t('editor.toolSelect') },
     { id: 'pen', icon: PenTool, title: t('editor.toolPen') },
     { id: 'highlighter', icon: Highlighter, title: t('editor.toolHighlighter') },
     { id: 'eraser', icon: Eraser, title: t('editor.toolEraser') },
-    { id: 'select', icon: MousePointer2, title: t('editor.toolSelect') },
     { id: 'measure', icon: AutoCadMeasureIcon, title: t('editor.toolMeasure') },
     { id: 'count', icon: Hash, title: t('editor.toolCount') },
     { id: 'text', icon: Type, title: t('editor.toolText') },
@@ -1291,7 +1336,8 @@ export function EditorWorkspace({
             ocgVisibility={pageConfig.ocgVisibility}
             baseOpacity={pageConfig.baseOpacity}
             fingerDrawMode={fingerDrawMode}
-            orthoSnapEnabled={orthoSnapEnabled}
+            orthoSnapDeg={orthoSnapDeg}
+            penAutoShapeEnabled={penAutoShapeEnabled}
             activeTool={activeTool}
             eraserMode={eraserMode}
             measureMode={measureMode}
@@ -1304,7 +1350,7 @@ export function EditorWorkspace({
             countGroups={countGroups}
             activeCountGroup={activeCountGroup}
             timeFilter={timeFilter}
-            selectedAnnotationId={selectedAnnotationId}
+            selectedAnnotationIds={selectedAnnotationIds}
             calibration={pageConfig.calibration}
             calibrationPick={calibPick}
             alignPick={alignPick}
@@ -1314,12 +1360,13 @@ export function EditorWorkspace({
             onPageSizeKnown={handlePageSizeKnown}
             onContainerResize={setContainerSize}
             onCreateAnnotation={handleCreateAnnotation}
-            onMoveAnnotation={handleMoveAnnotation}
+            onMoveAnnotations={handleMoveAnnotations}
+            onCommitMoveAnnotations={handleCommitMoveAnnotations}
             onEraseHit={handleEraseHit}
             onErasePathSplit={handleErasePathSplit}
-            onSelectAnnotation={(annId) => {
-              setSelectedAnnotationId(annId);
-              if (annId) {
+            onSelectAnnotations={(annIds) => {
+              setSelectedAnnotationIds(annIds);
+              if (annIds.length > 0) {
                 setDrawerOpen(true);
                 setDrawerTab('time');
               }
@@ -1488,16 +1535,42 @@ export function EditorWorkspace({
 
           <button
             type="button"
-            data-tooltip={t('editor.orthoSnap')}
+            aria-pressed={orthoSnapDeg !== 0}
+            data-tooltip={
+              orthoSnapDeg === 0
+                ? t('editor.orthoSnapTooltipOff')
+                : orthoSnapDeg === 15
+                  ? t('editor.orthoSnapTooltip15')
+                  : t('editor.orthoSnapTooltip45')
+            }
             data-tooltip-placement="bottom"
-            aria-label={t('editor.orthoSnap')}
-            onClick={() => setOrthoSnapEnabled((prev) => !prev)}
-            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium ${
-              orthoSnapEnabled ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
+            aria-label={
+              orthoSnapDeg === 0
+                ? t('editor.orthoSnapTooltipOff')
+                : orthoSnapDeg === 15
+                  ? t('editor.orthoSnapTooltip15')
+                  : t('editor.orthoSnapTooltip45')
+            }
+            onClick={() =>
+              setOrthoSnapDeg((prev) => (prev === 0 ? 15 : prev === 15 ? 45 : 0))
+            }
+            className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full px-2.5 text-xs ${
+              orthoSnapDeg !== 0
+                ? 'liquid-glass-cta font-semibold'
+                : 'liquid-glass-btn font-medium'
             }`}
           >
-            <Compass className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">{t('editor.orthoSnap')}</span>
+            {orthoSnapDeg === 0 ? (
+              <>
+                <Compass className="h-3.5 w-3.5" />
+                <span className="hidden 2xl:inline">{t('editor.orthoSnapOff')}</span>
+              </>
+            ) : (
+              <>
+                <span className="hidden 2xl:inline">{t('editor.orthoSnapLabel')}</span>
+                <span className="tabular-nums leading-none">{orthoSnapDeg}°</span>
+              </>
+            )}
           </button>
 
           <button
@@ -1518,25 +1591,6 @@ export function EditorWorkspace({
               {fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => replacePdfInputRef.current?.click()}
-            data-tooltip={t('editor.replacePdf')}
-            data-tooltip-placement="bottom"
-            aria-label={t('editor.replacePdf')}
-            className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
-          >
-            <FileUp className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">{t('editor.replacePdf')}</span>
-          </button>
-          <input
-            ref={replacePdfInputRef}
-            type="file"
-            accept=".pdf,application/pdf"
-            className="hidden"
-            onChange={(e) => void handleReplaceBasePdf(e)}
-          />
 
           <button
             type="button"
@@ -1562,17 +1616,6 @@ export function EditorWorkspace({
             ) : (
               <Moon className="h-3.5 w-3.5 text-[var(--on-surface)]" />
             )}
-          </button>
-
-          <button
-            type="button"
-            data-tooltip={t('common.languageTooltip')}
-            data-tooltip-placement="bottom"
-            onClick={() => onToggleLanguage(currentLang === 'zh-TW' ? 'en' : 'zh-TW')}
-            className="liquid-glass-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium"
-          >
-            <Languages className="h-3.5 w-3.5" />
-            {t('common.language')}
           </button>
 
           <button
@@ -1604,9 +1647,8 @@ export function EditorWorkspace({
               aria-label={tool.title}
               onClick={() => {
                 setActiveTool(tool.id);
-                if (tool.id !== 'select') setSelectedAnnotationId(null);
+                if (tool.id !== 'select') setSelectedAnnotationIds([]);
                 if (tool.id === 'count' || tool.id === 'measure') {
-                  setDrawerOpen(true);
                   setDrawerTab('measure');
                 }
               }}
@@ -1681,6 +1723,27 @@ export function EditorWorkspace({
           ))}
         </div>
       </div>
+
+      {/* Pen Auto-Shape Floating Sub-bar */}
+      {activeTool === 'pen' && !calibPick && !alignPick && (
+        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
+          <button
+            type="button"
+            aria-pressed={penAutoShapeEnabled}
+            data-tooltip={t('editor.penAutoShapeHint')}
+            data-tooltip-placement="bottom"
+            onClick={() => setPenAutoShapeEnabled((prev) => !prev)}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${
+              penAutoShapeEnabled
+                ? 'liquid-glass-btn-active'
+                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+            }`}
+          >
+            <Shapes className="h-3.5 w-3.5" />
+            {t('editor.penAutoShape')}
+          </button>
+        </div>
+      )}
 
       {/* Measure Mode Floating Sub-bar */}
       {activeTool === 'measure' && !calibPick && !alignPick && (
@@ -1869,10 +1932,11 @@ export function EditorWorkspace({
           onDeleteCountGroup={handleDeleteCountGroup}
           timeFilter={timeFilter}
           onTimeFilterChange={setTimeFilter}
-          selectedAnnotation={selectedAnnotation}
-          onUpdateAnnotationPeriod={handleUpdateAnnotationPeriod}
-          onTransferAnnotationLayer={handleTransferAnnotationLayer}
-          onCopySelectedAnnotation={handleCopySelectedAnnotation}
+          selectedAnnotations={selectedAnnotations}
+          onUpdateAnnotationsPeriod={handleUpdateAnnotationsPeriod}
+          onTransferAnnotationsLayer={handleTransferAnnotationsLayer}
+          onCopySelectedAnnotations={handleCopySelectedAnnotations}
+          onDeleteAnnotationsByIds={handleDeleteAnnotationsByIds}
           onDeleteAnnotationById={handleEraseHit}
           temporaryMeasurements={activeTool === 'measure' ? tempMeasurements : []}
           onDeleteTemporaryMeasurement={(id) =>

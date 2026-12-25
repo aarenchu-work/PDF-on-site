@@ -116,11 +116,10 @@ export interface ProjectRecord {
 }
 
 export type ActiveTool =
-  | 'pan'
+  | 'select'
   | 'pen'
   | 'highlighter'
   | 'eraser'
-  | 'select'
   | 'measure'
   | 'count'
   | 'text'
@@ -132,6 +131,8 @@ export type ActiveTool =
 export type EraserMode = 'object' | 'path';
 
 export type MeasureMode = 'temporary' | 'permanent';
+
+export type OrthoSnapDeg = 0 | 15 | 45;
 
 export interface AnnotationTimestampMeta {
   createdAt: string;

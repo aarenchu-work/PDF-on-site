@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeFitViewport, pdfToScreen, screenToPdf } from '../cadCoreBridge';
+import { computeFitViewport, pdfToScreen, screenToPdf, snapOrthoStep } from '../cadCoreBridge';
 
 describe('cadCoreBridge fallback coordinate transforms', () => {
   it('computes centered fit viewport for landscape A3 blueprint', () => {
@@ -16,5 +16,25 @@ describe('cadCoreBridge fallback coordinate transforms', () => {
     const back = screenToPdf(vp, screen);
     expect(back.x).toBeCloseTo(pt.x, 6);
     expect(back.y).toBeCloseTo(pt.y, 6);
+  });
+
+  it('snaps ortho step for 0, 15, and 45 degrees', () => {
+    const anchor = { x: 100, y: 100 };
+    const angle18 = (18 * Math.PI) / 180;
+    const target = {
+      x: anchor.x + 100 * Math.cos(angle18),
+      y: anchor.y + 100 * Math.sin(angle18),
+    };
+
+    const off = snapOrthoStep(anchor, target, 0);
+    expect(off).toEqual(target);
+
+    const snapped15 = snapOrthoStep(anchor, target, 15);
+    const deg15 = (Math.atan2(snapped15.y - anchor.y, snapped15.x - anchor.x) * 180) / Math.PI;
+    expect(deg15).toBeCloseTo(15, 4);
+
+    const snapped45 = snapOrthoStep(anchor, target, 45);
+    const deg45 = (Math.atan2(snapped45.y - anchor.y, snapped45.x - anchor.x) * 180) / Math.PI;
+    expect(deg45).toBeCloseTo(0, 4);
   });
 });
