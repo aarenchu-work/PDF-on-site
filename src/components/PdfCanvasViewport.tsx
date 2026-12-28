@@ -55,7 +55,7 @@ import {
 
 const MM_PER_PDF_PT = 25.4 / 72;
 const RULER_HALF_WIDTH_PX = 34;
-const PEN_AUTO_SHAPE_DWELL_MS = 2000;
+const PEN_AUTO_SHAPE_DWELL_MS = 1000;
 const PEN_DWELL_MOVE_TOLERANCE_PX = 6;
 
 export interface AlignPickSession {
