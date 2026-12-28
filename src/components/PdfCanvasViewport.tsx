@@ -10,6 +10,7 @@ import type {
   AnnotationKind,
   AnnotationRecord,
   CalibrationResult,
+  CheckMarkStyle,
   CountGroupRecord,
   EraserMode,
   LayerRecord,
@@ -40,8 +41,22 @@ import {
   type StrokeHitCandidate,
 } from '../wasm/cadCoreBridge';
 import { evaluateAnnotationTimeVisual } from '../utils/timeUtils';
-import { drawAnnotationItem } from '../utils/canvasRenderers';
-import { findAnnotationsInRect, normalizeSelectionRect } from '../utils/selectionGeometry';
+import { drawAnnotationItem, drawMeasurementAnnotation } from '../utils/canvasRenderers';
+import {
+  findAnnotationsInMarquee,
+  normalizeSelectionRect,
+} from '../utils/selectionGeometry';
+import {
+  getAnnotationCenter,
+  getOrientedBoxHandlePositions,
+  getSelectionOrientedBox,
+  hitTestSelectionHandle,
+  rotateAnnotationAround,
+  rotatePointAround,
+  scaleAnnotationFromPivot,
+  type TransformHandleKind,
+} from '../utils/selectionTransform';
+import { getCheckMarkPolylinesForAnnotation } from '../utils/checkmarkGeometry';
 import { recognizePenShape } from '../utils/shapeRecognition';
 import { VirtualRulerOverlay } from './VirtualRulerOverlay';
 import { LoupeOverlay } from './LoupeOverlay';
@@ -55,7 +70,7 @@ import {
 
 const MM_PER_PDF_PT = 25.4 / 72;
 const RULER_HALF_WIDTH_PX = 34;
-const PEN_AUTO_SHAPE_DWELL_MS = 1000;
+const PEN_AUTO_SHAPE_DWELL_MS = 300;
 const PEN_DWELL_MOVE_TOLERANCE_PX = 6;
 
 export interface AlignPickSession {
@@ -72,7 +87,11 @@ interface PdfCanvasViewportProps {
   fingerDrawMode: boolean;
   orthoSnapDeg: OrthoSnapDeg;
   penAutoShapeEnabled: boolean;
+  penHighlighterEnabled: boolean;
   activeTool: ActiveTool;
+  checkMarkStyle: CheckMarkStyle;
+  checkMarkScale: number;
+  highlightedAnnotationId?: string | null;
   eraserMode: EraserMode;
   measureMode: MeasureMode;
   temporaryMeasurements: AnnotationRecord[];
@@ -101,10 +120,19 @@ interface PdfCanvasViewportProps {
     fontSizePt?: number;
     countGroupId?: string;
     countNumber?: number;
+    checkMarkStyle?: CheckMarkStyle;
+    checkMarkScale?: number;
     overrideColor?: string;
+    overrideOpacity?: number;
+    overrideStrokeWidthPt?: number;
   }) => void;
   onMoveAnnotations: (annotationIds: string[], deltaPdf: Vec2) => void;
   onCommitMoveAnnotations: (annotationIds: string[]) => void;
+  onPreviewTransformAnnotations: (updated: AnnotationRecord[]) => void;
+  onCommitTransformAnnotations: (
+    beforeItems: AnnotationRecord[],
+    afterItems: AnnotationRecord[]
+  ) => void;
   onEraseHit: (annotationId: string) => void;
   onErasePathSplit: (removedId: string, survivingPolylines: Vec2[][]) => void;
   onSelectAnnotations: (annotationIds: string[]) => void;
@@ -117,6 +145,7 @@ interface PdfCanvasViewportProps {
   ) => void;
   onCalibrationDynamicDiscard: (lineIndex: number) => void;
   onAlignPointTap: (pdfPt: Vec2) => void;
+  onCanvasPointerDown?: () => void;
 }
 
 interface DraftShape {
@@ -124,6 +153,7 @@ interface DraftShape {
   points: Vec2[];
   isStraightRulerLine: boolean;
   snappedByHold?: boolean;
+  isHighlightStyle?: boolean;
 }
 
 type TouchGestureMode = 'none' | 'pan_zoom' | 'ruler_single' | 'ruler_two';
@@ -149,7 +179,11 @@ export function PdfCanvasViewport({
   fingerDrawMode,
   orthoSnapDeg,
   penAutoShapeEnabled,
+  penHighlighterEnabled,
   activeTool,
+  checkMarkStyle,
+  checkMarkScale,
+  highlightedAnnotationId,
   eraserMode,
   measureMode,
   temporaryMeasurements,
@@ -173,6 +207,8 @@ export function PdfCanvasViewport({
   onCreateAnnotation,
   onMoveAnnotations,
   onCommitMoveAnnotations,
+  onPreviewTransformAnnotations,
+  onCommitTransformAnnotations,
   onEraseHit,
   onErasePathSplit,
   onSelectAnnotations,
@@ -181,11 +217,13 @@ export function PdfCanvasViewport({
   onCalibrationDynamicSubmit,
   onCalibrationDynamicDiscard,
   onAlignPointTap,
+  onCanvasPointerDown,
 }: PdfCanvasViewportProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const markupCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [pageObj, setPageObj] = useState<PDFPageProxy | null>(null);
   const [pageSize, setPageSize] = useState<{ widthPt: number; heightPt: number }>({
@@ -200,6 +238,10 @@ export function PdfCanvasViewport({
   const [hoverInfo, setHoverInfo] = useState<{ pdf: Vec2; screen: Vec2 } | null>(null);
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{ startPdf: Vec2; endPdf: Vec2 } | null>(null);
+  const [transformBadge, setTransformBadge] = useState<{
+    screen: Vec2;
+    label: string;
+  } | null>(null);
   const [activeSnapEdge, setActiveSnapEdge] = useState<number>(0);
   const [pendingMeasureStart, setPendingMeasureStart] = useState<Vec2 | null>(null);
   const [loupeActive, setLoupeActive] = useState<boolean>(false);
@@ -230,15 +272,30 @@ export function PdfCanvasViewport({
     tapSelectId: string | null;
     moved: boolean;
   } | null>(null);
+  const activeTransformRef = useRef<{
+    handle: TransformHandleKind;
+    initialAnns: AnnotationRecord[];
+    pivot: Vec2;
+    startDist: number;
+    startAngle: number;
+    currentDeltaRad: number;
+    latestAnns: AnnotationRecord[];
+    changed: boolean;
+  } | null>(null);
   const rulerEdgeLockRef = useRef<number | null>(null);
+  const panDragRef = useRef<{ lastScreen: Vec2 } | null>(null);
   const erasedInDragRef = useRef<Set<string>>(new Set());
   const activePickPressRef = useRef<{
     pointerId: number;
-    mode: 'calib' | 'align';
+    mode: 'calib' | 'align' | 'measure' | 'checkmark';
   } | null>(null);
+  const pendingMeasureStartRef = useRef(pendingMeasureStart);
+  pendingMeasureStartRef.current = pendingMeasureStart;
   const pendingTouchToolRef = useRef<PendingTouchTool | null>(null);
   const penDwellTimerRef = useRef<number | null>(null);
   const penDwellAnchorScreenRef = useRef<Vec2 | null>(null);
+  const rawHoverPdfRef = useRef<Vec2 | null>(null);
+  const rawDraftEndPdfRef = useRef<Vec2 | null>(null);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
   const layersRef = useRef(layers);
@@ -270,7 +327,7 @@ export function PdfCanvasViewport({
         !current ||
         current.snappedByHold ||
         current.isStraightRulerLine ||
-        current.kind !== 'stroke' ||
+        (current.kind !== 'stroke' && current.kind !== 'highlight') ||
         !penAutoShapeRef.current
       ) {
         return;
@@ -299,11 +356,17 @@ export function PdfCanvasViewport({
       );
       if (!recognized) return;
 
+      const isHighlight = current.kind === 'highlight';
+      const nextKind =
+        isHighlight && recognized.kind === 'stroke'
+          ? 'highlight'
+          : recognized.kind;
       const snapped: DraftShape = {
-        kind: recognized.kind,
+        kind: nextKind,
         points: recognized.points,
         isStraightRulerLine: recognized.isStraightRulerLine,
         snappedByHold: true,
+        isHighlightStyle: isHighlight && nextKind !== 'highlight',
       };
       draftShapeRef.current = snapped;
       setDraftShape(snapped);
@@ -485,7 +548,7 @@ export function PdfCanvasViewport({
     };
   }, [pageObj, pdfDoc, viewport, containerSize, pageSize, ocgVisibility]);
 
-  // Paint vector annotations, draft shapes, calibration & alignment markers
+  // Paint committed vector annotations (sampled by LoupeOverlay without live preview lines)
   useEffect(() => {
     const canvas = markupCanvasRef.current;
     if (!canvas) return;
@@ -506,7 +569,6 @@ export function PdfCanvasViewport({
     ctx.scale(viewport.zoom, viewport.zoom);
 
     const selectedSet = new Set(selectedAnnotationIds);
-    const layerMap = new Map(layers.map((l) => [l.id, l]));
     const orderedLayers = layers
       .filter((l) => l.scope === 'document' || l.scope === pageNumber)
       .sort((a, b) => a.order - b.order);
@@ -530,12 +592,50 @@ export function PdfCanvasViewport({
           viewport.zoom,
           calibration,
           countGroupsMap,
-          timeVis === 'highlighted',
+          timeVis === 'highlighted' || ann.id === highlightedAnnotationId,
           selectedSet.has(ann.id)
         );
         ctx.restore();
       }
     }
+
+    ctx.restore();
+  }, [
+    annotations,
+    calibration,
+    containerSize,
+    countGroupsMap,
+    highlightedAnnotationId,
+    layers,
+    pageNumber,
+    selectedAnnotationIds,
+    timeFilter,
+    viewport,
+  ]);
+
+  // Paint live drafts, temporary measurements, selection handles, and picking previews
+  // (kept off markupCanvasRef so LoupeOverlay crosshairs are never occluded by active measurement lines)
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(Math.round(containerSize.width * dpr), 1);
+    const targetH = Math.max(Math.round(containerSize.height * dpr), 1);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, containerSize.width, containerSize.height);
+
+    ctx.save();
+    ctx.translate(viewport.offset_x, viewport.offset_y);
+    ctx.scale(viewport.zoom, viewport.zoom);
+
+    const selectedSet = new Set(selectedAnnotationIds);
+    const layerMap = new Map(layers.map((l) => [l.id, l]));
 
     if (activeTool === 'measure' && temporaryMeasurements.length > 0) {
       for (const tempAnn of temporaryMeasurements) {
@@ -564,7 +664,9 @@ export function PdfCanvasViewport({
         points: draftShape.points,
         color: strokeColor,
         strokeWidthPt:
-          draftShape.kind === 'highlight' ? strokeWidthPt * 3 : strokeWidthPt,
+          draftShape.kind === 'highlight' || draftShape.isHighlightStyle
+            ? strokeWidthPt * 3
+            : strokeWidthPt,
         opacity: 1,
         createdAt: '',
         dateKey: '',
@@ -573,7 +675,8 @@ export function PdfCanvasViewport({
       };
       ctx.save();
       ctx.globalAlpha =
-        (draftShape.kind === 'highlight' ? 0.36 : 1) * layerAlpha;
+        (draftShape.kind === 'highlight' || draftShape.isHighlightStyle ? 0.36 : 1) *
+        layerAlpha;
       drawAnnotationItem(
         ctx,
         synthetic,
@@ -586,30 +689,135 @@ export function PdfCanvasViewport({
       ctx.restore();
     }
 
-    // Marquee selection box overlay
+    // Selection transform bounding box & scale/rotate handles
+    if (activeTool === 'select' && selectedAnnotationIds.length > 0 && !marqueeBox) {
+      const selectedAnns = annotations.filter((a) => selectedSet.has(a.id));
+      const tr = activeTransformRef.current;
+      const box = getSelectionOrientedBox(
+        tr && tr.handle === 'rotate' ? tr.initialAnns : selectedAnns,
+        viewport.zoom,
+        tr && tr.handle === 'rotate' ? tr.currentDeltaRad : 0
+      );
+      if (box) {
+        const safeZoom = Math.max(viewport.zoom, 0.25);
+        const handles = getOrientedBoxHandlePositions(box, viewport.zoom);
+        const topCenter = rotatePointAround(
+          { x: box.center.x, y: box.center.y - box.height * 0.5 },
+          box.center,
+          box.rotationRad
+        );
+
+        ctx.save();
+        ctx.strokeStyle = '#2665fd';
+        ctx.lineWidth = 1.4 / safeZoom;
+        ctx.setLineDash([4 / safeZoom, 3 / safeZoom]);
+
+        ctx.save();
+        ctx.translate(box.center.x, box.center.y);
+        ctx.rotate(box.rotationRad);
+        ctx.strokeRect(
+          -box.width * 0.5,
+          -box.height * 0.5,
+          box.width,
+          box.height
+        );
+        ctx.restore();
+
+        // Rotation stem line
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(topCenter.x, topCenter.y);
+        ctx.lineTo(handles.rotate.x, handles.rotate.y);
+        ctx.stroke();
+
+        // Corner scale handles
+        const cornerSize = 7 / safeZoom;
+        for (const key of ['scale-nw', 'scale-ne', 'scale-se', 'scale-sw'] as const) {
+          const hp = handles[key];
+          ctx.save();
+          ctx.translate(hp.x, hp.y);
+          ctx.rotate(box.rotationRad);
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#2665fd';
+          ctx.lineWidth = 1.6 / safeZoom;
+          ctx.fillRect(-cornerSize * 0.5, -cornerSize * 0.5, cornerSize, cornerSize);
+          ctx.strokeRect(-cornerSize * 0.5, -cornerSize * 0.5, cornerSize, cornerSize);
+          ctx.restore();
+        }
+
+        // Top rotation handle
+        const rotR = 5.5 / safeZoom;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#2665fd';
+        ctx.lineWidth = 1.6 / safeZoom;
+        ctx.beginPath();
+        ctx.arc(handles.rotate.x, handles.rotate.y, rotR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#2665fd';
+        ctx.beginPath();
+        ctx.arc(handles.rotate.x, handles.rotate.y, 1.8 / safeZoom, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+
+    // AutoCAD-style Marquee selection box overlay
+    // Left-to-right (Window): Blue solid outline — fully enclosed only
+    // Right-to-left (Crossing): Green dashed outline — touching or enclosed
     if (marqueeBox) {
       const safeZoom = Math.max(viewport.zoom, 0.25);
+      const isCrossing = marqueeBox.endPdf.x < marqueeBox.startPdf.x;
       const rect = normalizeSelectionRect(marqueeBox.startPdf, marqueeBox.endPdf);
       const w = rect.maxX - rect.minX;
       const h = rect.maxY - rect.minY;
       ctx.save();
-      ctx.fillStyle = 'rgba(38, 101, 253, 0.10)';
-      ctx.strokeStyle = '#2665fd';
+      if (isCrossing) {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+        ctx.strokeStyle = '#22c55e';
+        ctx.setLineDash([5 / safeZoom, 4 / safeZoom]);
+      } else {
+        ctx.fillStyle = 'rgba(38, 101, 253, 0.14)';
+        ctx.strokeStyle = '#2665fd';
+        ctx.setLineDash([]);
+      }
       ctx.lineWidth = 1.5 / safeZoom;
-      ctx.setLineDash([5 / safeZoom, 4 / safeZoom]);
       ctx.fillRect(rect.minX, rect.minY, w, h);
       ctx.strokeRect(rect.minX, rect.minY, w, h);
       ctx.restore();
     }
 
-    // Pending measurement first tap indicator
+    // Pending measurement first tap indicator & live ortho-snapped preview
     if (pendingMeasureStart) {
-      ctx.save();
-      ctx.fillStyle = '#2665fd';
-      ctx.beginPath();
-      ctx.arc(pendingMeasureStart.x, pendingMeasureStart.y, 4 / Math.max(viewport.zoom, 0.25), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      if (hoverInfo && !draftShape) {
+        ctx.save();
+        ctx.globalAlpha = 0.85;
+        drawMeasurementAnnotation(
+          ctx,
+          pendingMeasureStart,
+          hoverInfo.pdf,
+          strokeColor,
+          strokeWidthPt,
+          viewport.zoom,
+          calibration
+        );
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.fillStyle = '#2665fd';
+        ctx.beginPath();
+        ctx.arc(
+          pendingMeasureStart.x,
+          pendingMeasureStart.y,
+          4 / Math.max(viewport.zoom, 0.25),
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     // Calibration picking overlay
@@ -706,6 +914,7 @@ export function PdfCanvasViewport({
   useEffect(() => {
     const pdfCanvas = pdfCanvasRef.current;
     const markupCanvas = markupCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
     return () => {
       if (renderTaskRef.current) {
         try {
@@ -721,6 +930,10 @@ export function PdfCanvasViewport({
       if (markupCanvas) {
         markupCanvas.width = 0;
         markupCanvas.height = 0;
+      }
+      if (overlayCanvas) {
+        overlayCanvas.width = 0;
+        overlayCanvas.height = 0;
       }
     };
   }, []);
@@ -749,7 +962,15 @@ export function PdfCanvasViewport({
         if (!editableLayerIds.has(a.layerId)) return false;
         return evaluateAnnotationTimeVisual(a, timeFilter) !== 'hidden';
       })
-      .map((a) => {
+      .flatMap((a): StrokeHitCandidate[] => {
+        if (a.kind === 'checkmark' && a.points.length >= 1) {
+          const strokes = getCheckMarkPolylinesForAnnotation(a, 24);
+          return strokes.map((strokePts) => ({
+            id: a.id,
+            points: strokePts,
+            halfStrokePt: Math.max(a.strokeWidthPt * 0.5, 4 / safeZoom),
+          }));
+        }
         let pts = a.points;
         let halfStrokePt = a.strokeWidthPt * 0.5;
         if (a.kind === 'highlight') {
@@ -758,34 +979,50 @@ export function PdfCanvasViewport({
           halfStrokePt = 11 / safeZoom;
         } else if ((a.kind === 'rect' || a.kind === 'ellipse') && a.points.length >= 2) {
           const [p1, p2] = a.points;
+          const rot = a.rotationRad ?? 0;
+          const center = getAnnotationCenter(a);
           pts = [
             { x: p1.x, y: p1.y },
             { x: p2.x, y: p1.y },
             { x: p2.x, y: p2.y },
             { x: p1.x, y: p2.y },
             { x: p1.x, y: p1.y },
-          ];
+          ].map((pt) => rotatePointAround(pt, center, rot));
         } else if (a.kind === 'cloud' && a.points.length >= 2) {
-          pts = generateRevisionCloudPoints(a.points[0], a.points[1], 12 / safeZoom);
+          const rawCloud = generateRevisionCloudPoints(
+            a.points[0],
+            a.points[1],
+            12 / safeZoom
+          );
+          const rot = a.rotationRad ?? 0;
+          const center = getAnnotationCenter(a);
+          pts =
+            Math.abs(rot) > 1e-6
+              ? rawCloud.map((pt) => rotatePointAround(pt, center, rot))
+              : rawCloud;
         } else if (a.kind === 'text' && a.points.length >= 1) {
           const fs = a.fontSizePt ?? 14;
           const approxW = Math.max((a.text?.length ?? 4) * fs * 0.6, 40);
           const approxH = fs * 1.4;
           const p = a.points[0];
+          const rot = a.rotationRad ?? 0;
+          const center = getAnnotationCenter(a);
           pts = [
             p,
             { x: p.x + approxW, y: p.y },
             { x: p.x + approxW, y: p.y + approxH },
             { x: p.x, y: p.y + approxH },
             p,
-          ];
+          ].map((pt) => rotatePointAround(pt, center, rot));
           halfStrokePt = 6 / safeZoom;
         }
-        return {
-          id: a.id,
-          points: pts,
-          halfStrokePt,
-        };
+        return [
+          {
+            id: a.id,
+            points: pts,
+            halfStrokePt,
+          },
+        ];
       });
   }, [annotations, layers, pageNumber, timeFilter, viewport.zoom]);
 
@@ -885,7 +1122,64 @@ export function PdfCanvasViewport({
         return;
       }
 
+      if (activeTool === 'pan') {
+        activeDrawPointerIdRef.current = pointerId;
+        panDragRef.current = { lastScreen: screenPt };
+        return;
+      }
+
       if (activeTool === 'select') {
+        if (selectedAnnotationIds.length > 0) {
+          const selectedSet = new Set(selectedAnnotationIds);
+          const selectedAnns = annotations.filter((a) => selectedSet.has(a.id));
+          const box = getSelectionOrientedBox(selectedAnns, vp.zoom);
+          if (box) {
+            const handle = hitTestSelectionHandle(pdfPt, box, vp.zoom);
+            if (handle) {
+              activeDrawPointerIdRef.current = pointerId;
+              dragStartScreenRef.current = screenPt;
+              if (handle === 'rotate') {
+                const pivot = box.center;
+                const startAngle = Math.atan2(pdfPt.y - pivot.y, pdfPt.x - pivot.x);
+                activeTransformRef.current = {
+                  handle,
+                  initialAnns: selectedAnns,
+                  pivot,
+                  startDist: 1,
+                  startAngle,
+                  currentDeltaRad: 0,
+                  latestAnns: selectedAnns,
+                  changed: false,
+                };
+              } else {
+                const handles = getOrientedBoxHandlePositions(box, vp.zoom);
+                const oppMap = {
+                  'scale-nw': 'scale-se',
+                  'scale-ne': 'scale-sw',
+                  'scale-se': 'scale-nw',
+                  'scale-sw': 'scale-ne',
+                } as const;
+                const pivot = handles[oppMap[handle]];
+                const startDist = Math.max(
+                  Math.hypot(pdfPt.x - pivot.x, pdfPt.y - pivot.y),
+                  4 / Math.max(vp.zoom, 0.25)
+                );
+                activeTransformRef.current = {
+                  handle,
+                  initialAnns: selectedAnns,
+                  pivot,
+                  startDist,
+                  startAngle: 0,
+                  currentDeltaRad: 0,
+                  latestAnns: selectedAnns,
+                  changed: false,
+                };
+              }
+              return;
+            }
+          }
+        }
+
         const candidates = buildHitCandidates();
         const hitId = findHitStroke(
           candidates,
@@ -934,6 +1228,25 @@ export function PdfCanvasViewport({
         return;
       }
 
+      if (activeTool === 'checkmark') {
+        if (!checkEditableLayer()) return;
+        const isFingerPick = fingerDrawMode || touchesRef.current.has(pointerId);
+        if (isFingerPick) {
+          rawHoverPdfRef.current = pdfPt;
+          activePickPressRef.current = { pointerId, mode: 'checkmark' };
+          setHoverInfo({ pdf: pdfPt, screen: screenPt });
+          setLoupeActive(true);
+          return;
+        }
+        onCreateAnnotation({
+          kind: 'checkmark',
+          points: [pdfPt],
+          checkMarkStyle,
+          checkMarkScale,
+        });
+        return;
+      }
+
       if (activeTool === 'text') {
         if (!checkEditableLayer()) return;
         setPendingTextAnchor({ pdf: pdfPt, screen: screenPt, value: '' });
@@ -942,6 +1255,24 @@ export function PdfCanvasViewport({
 
       if (activeTool === 'measure') {
         if (measureMode === 'permanent' && !checkEditableLayer()) return;
+        const isFingerPick = fingerDrawMode || touchesRef.current.has(pointerId);
+        if (isFingerPick) {
+          const rawPdfPt = pdfPt;
+          rawHoverPdfRef.current = rawPdfPt;
+          let snappedPdf = rawPdfPt;
+          let hoverScreen = screenPt;
+          if (pendingMeasureStart && orthoSnapDeg > 0) {
+            snappedPdf = snapOrthoStep(pendingMeasureStart, rawPdfPt, orthoSnapDeg);
+            hoverScreen = {
+              x: snappedPdf.x * vp.zoom + vp.offset_x,
+              y: snappedPdf.y * vp.zoom + vp.offset_y,
+            };
+          }
+          activePickPressRef.current = { pointerId, mode: 'measure' };
+          setHoverInfo({ pdf: snappedPdf, screen: hoverScreen });
+          setLoupeActive(true);
+          return;
+        }
         if (pendingMeasureStart) {
           const endPt =
             orthoSnapDeg > 0
@@ -958,6 +1289,7 @@ export function PdfCanvasViewport({
         }
         activeDrawPointerIdRef.current = pointerId;
         dragStartScreenRef.current = screenPt;
+        rawDraftEndPdfRef.current = pdfPt;
         setLoupeActive(true);
         const initial: DraftShape = {
           kind: 'measurement',
@@ -977,6 +1309,7 @@ export function PdfCanvasViewport({
       ) {
         if (!checkEditableLayer()) return;
         activeDrawPointerIdRef.current = pointerId;
+        rawDraftEndPdfRef.current = activeTool === 'arrow' ? pdfPt : null;
         const initial: DraftShape = {
           kind: activeTool,
           points: [pdfPt, pdfPt],
@@ -987,9 +1320,9 @@ export function PdfCanvasViewport({
         return;
       }
 
-      if (activeTool === 'pen' || activeTool === 'highlighter') {
+      if (activeTool === 'pen') {
         if (!checkEditableLayer()) return;
-        const kind = activeTool === 'highlighter' ? 'highlight' : 'stroke';
+        const kind = penHighlighterEnabled ? 'highlight' : 'stroke';
         let startPt = pdfPt;
         let straight = false;
         rulerEdgeLockRef.current = null;
@@ -1022,9 +1355,13 @@ export function PdfCanvasViewport({
       activeCountGroup,
       activeTool,
       alignPick,
+      annotations,
       buildHitCandidates,
       calibrationPick,
       checkEditableLayer,
+      checkMarkScale,
+      checkMarkStyle,
+      fingerDrawMode,
       getRulerSpec,
       measureMode,
       onAlignPointTap,
@@ -1034,6 +1371,7 @@ export function PdfCanvasViewport({
       orthoSnapDeg,
       pendingMeasureStart,
       penAutoShapeEnabled,
+      penHighlighterEnabled,
       schedulePenDwellCheck,
       selectedAnnotationIds,
       tryEraseAt,
@@ -1043,7 +1381,56 @@ export function PdfCanvasViewport({
   const extendToolAction = useCallback(
     (screenPt: Vec2, coalescedScreenPts?: Vec2[]) => {
       const vp = vpRef.current;
+
+      if (panDragRef.current) {
+        const dx = screenPt.x - panDragRef.current.lastScreen.x;
+        const dy = screenPt.y - panDragRef.current.lastScreen.y;
+        panDragRef.current.lastScreen = screenPt;
+        if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+          applyViewport({
+            ...vp,
+            offset_x: vp.offset_x + dx,
+            offset_y: vp.offset_y + dy,
+          });
+        }
+        return;
+      }
+
       const pdfPt = screenToPdf(vp, screenPt);
+
+      if (activeTransformRef.current) {
+        const tr = activeTransformRef.current;
+        if (tr.handle === 'rotate') {
+          let deltaRad =
+            Math.atan2(pdfPt.y - tr.pivot.y, pdfPt.x - tr.pivot.x) - tr.startAngle;
+          while (deltaRad > Math.PI) deltaRad -= Math.PI * 2;
+          while (deltaRad < -Math.PI) deltaRad += Math.PI * 2;
+          if (orthoSnapDeg > 0) {
+            const stepRad = (orthoSnapDeg * Math.PI) / 180;
+            deltaRad = Math.round(deltaRad / stepRad) * stepRad;
+          }
+          const nextAnns = tr.initialAnns.map((a) =>
+            rotateAnnotationAround(a, tr.pivot, deltaRad)
+          );
+          tr.currentDeltaRad = deltaRad;
+          tr.latestAnns = nextAnns;
+          tr.changed = Math.abs(deltaRad) > 1e-4;
+          onPreviewTransformAnnotations(nextAnns);
+          const deg = Math.round((deltaRad * 180) / Math.PI);
+          setTransformBadge({ screen: screenPt, label: `${deg}°` });
+        } else {
+          const curDist = Math.hypot(pdfPt.x - tr.pivot.x, pdfPt.y - tr.pivot.y);
+          const scale = Math.max(0.1, Math.min(curDist / tr.startDist, 20));
+          const nextAnns = tr.initialAnns.map((a) =>
+            scaleAnnotationFromPivot(a, tr.pivot, scale)
+          );
+          tr.latestAnns = nextAnns;
+          tr.changed = Math.abs(scale - 1) > 1e-3;
+          onPreviewTransformAnnotations(nextAnns);
+          setTransformBadge({ screen: screenPt, label: `${Math.round(scale * 100)}%` });
+        }
+        return;
+      }
 
       if (dragMoveSelectedRef.current) {
         const dx = pdfPt.x - dragMoveSelectedRef.current.lastPdf.x;
@@ -1080,6 +1467,9 @@ export function PdfCanvasViewport({
         current.kind === 'cloud'
       ) {
         const anchor = current.points[0];
+        if (current.kind === 'measurement' || current.kind === 'arrow') {
+          rawDraftEndPdfRef.current = pdfPt;
+        }
         const nextEnd =
           orthoSnapDeg > 0 && (current.kind === 'measurement' || current.kind === 'arrow')
             ? snapOrthoStep(anchor, pdfPt, orthoSnapDeg)
@@ -1148,8 +1538,10 @@ export function PdfCanvasViewport({
     },
     [
       activeTool,
+      applyViewport,
       getRulerSpec,
       onMoveAnnotations,
+      onPreviewTransformAnnotations,
       orthoSnapDeg,
       penAutoShapeEnabled,
       schedulePenDwellCheck,
@@ -1166,16 +1558,64 @@ export function PdfCanvasViewport({
   const orthoSnapRef = useRef(orthoSnapDeg);
   orthoSnapRef.current = orthoSnapDeg;
 
+  // Re-snap active measurement/arrow draft or pending 2nd-tap preview immediately when orthoSnapDeg changes
+  useEffect(() => {
+    const current = draftShapeRef.current;
+    if (
+      current &&
+      (current.kind === 'measurement' || current.kind === 'arrow') &&
+      current.points.length >= 2 &&
+      rawDraftEndPdfRef.current
+    ) {
+      const anchor = current.points[0];
+      const nextEnd =
+        orthoSnapDeg > 0
+          ? snapOrthoStep(anchor, rawDraftEndPdfRef.current, orthoSnapDeg)
+          : rawDraftEndPdfRef.current;
+      const next: DraftShape = { ...current, points: [anchor, nextEnd] };
+      draftShapeRef.current = next;
+      setDraftShape(next);
+    }
+
+    const snapAnchor =
+      calibrationPick?.pendingStart ??
+      (activeTool === 'measure' ? pendingMeasureStart : null);
+    if (snapAnchor && rawHoverPdfRef.current) {
+      const vp = vpRef.current;
+      const nextPdf =
+        orthoSnapDeg > 0
+          ? snapOrthoStep(snapAnchor, rawHoverPdfRef.current, orthoSnapDeg)
+          : rawHoverPdfRef.current;
+      setHoverInfo({
+        pdf: nextPdf,
+        screen: {
+          x: nextPdf.x * vp.zoom + vp.offset_x,
+          y: nextPdf.y * vp.zoom + vp.offset_y,
+        },
+      });
+    }
+  }, [activeTool, calibrationPick?.pendingStart, orthoSnapDeg, pendingMeasureStart]);
+
   const cancelActiveTouchTool = useCallback(() => {
     cancelPendingTouchTool();
     clearPenDwellTimer();
+    if (activeTransformRef.current) {
+      const tr = activeTransformRef.current;
+      activeTransformRef.current = null;
+      if (tr.changed) {
+        onPreviewTransformAnnotations(tr.initialAnns);
+      }
+      setTransformBadge(null);
+    }
     if (activeDrawPointerIdRef.current !== null) {
       activeDrawPointerIdRef.current = null;
       draftShapeRef.current = null;
       marqueeBoxRef.current = null;
       dragMoveSelectedRef.current = null;
       dragStartScreenRef.current = null;
+      rawDraftEndPdfRef.current = null;
       rulerEdgeLockRef.current = null;
+      panDragRef.current = null;
       erasedInDragRef.current.clear();
       setDraftShape(null);
       setMarqueeBox(null);
@@ -1184,9 +1624,11 @@ export function PdfCanvasViewport({
     }
     if (activePickPressRef.current !== null) {
       activePickPressRef.current = null;
+      rawHoverPdfRef.current = null;
+      setHoverInfo(null);
       setLoupeActive(false);
     }
-  }, [cancelPendingTouchTool, clearPenDwellTimer]);
+  }, [cancelPendingTouchTool, clearPenDwellTimer, onPreviewTransformAnnotations]);
 
   const flushPendingTouchTool = useCallback((pointerId: number, isPointerUp: boolean) => {
     const pending = pendingTouchToolRef.current;
@@ -1216,15 +1658,19 @@ export function PdfCanvasViewport({
       for (const move of pending.bufferedMoves) {
         if (activePickPressRef.current?.pointerId === pointerId) {
           const vp = vpRef.current;
-          let pdfPt = screenToPdf(vp, move.screenPt);
+          const rawPdfPt = screenToPdf(vp, move.screenPt);
+          rawHoverPdfRef.current = rawPdfPt;
+          let pdfPt = rawPdfPt;
           const calib = calibrationPickRef.current;
-          if (
-            activePickPressRef.current.mode === 'calib' &&
-            calib &&
-            orthoSnapRef.current > 0 &&
-            calib.pendingStart
-          ) {
-            pdfPt = snapOrthoStep(calib.pendingStart, pdfPt, orthoSnapRef.current);
+          const pickMode = activePickPressRef.current.mode;
+          const anchor =
+            pickMode === 'calib'
+              ? calib?.pendingStart
+              : pickMode === 'measure'
+                ? pendingMeasureStartRef.current
+                : null;
+          if (anchor && orthoSnapRef.current > 0) {
+            pdfPt = snapOrthoStep(anchor, rawPdfPt, orthoSnapRef.current);
           }
           setHoverInfo({
             pdf: pdfPt,
@@ -1257,7 +1703,7 @@ export function PdfCanvasViewport({
       cancelPendingTouchTool();
       clearPenDwellTimer();
     };
-  }, [cancelPendingTouchTool, clearPenDwellTimer]);
+  }, [cancelPendingTouchTool, clearPenDwellTimer, onPreviewTransformAnnotations]);
 
   const finishToolAction = useCallback(
     (endScreenPt: Vec2) => {
@@ -1266,15 +1712,30 @@ export function PdfCanvasViewport({
       const startScreen = dragStartScreenRef.current;
       const dragMove = dragMoveSelectedRef.current;
       const activeMarquee = marqueeBoxRef.current;
+      const activeTransform = activeTransformRef.current;
       activeDrawPointerIdRef.current = null;
       dragMoveSelectedRef.current = null;
       marqueeBoxRef.current = null;
+      activeTransformRef.current = null;
       dragStartScreenRef.current = null;
+      rawDraftEndPdfRef.current = null;
       rulerEdgeLockRef.current = null;
+      panDragRef.current = null;
       erasedInDragRef.current.clear();
       setMarqueeBox(null);
+      setTransformBadge(null);
       setActiveSnapEdge(0);
       setLoupeActive(false);
+
+      if (activeTransform) {
+        if (activeTransform.changed) {
+          onCommitTransformAnnotations(
+            activeTransform.initialAnns,
+            activeTransform.latestAnns
+          );
+        }
+        return;
+      }
 
       if (dragMove) {
         const dragScreenDist = startScreen
@@ -1295,7 +1756,6 @@ export function PdfCanvasViewport({
         if (dragScreenDist < 6) {
           onSelectAnnotations([]);
         } else {
-          const rect = normalizeSelectionRect(activeMarquee.startPdf, activeMarquee.endPdf);
           const editableLayerIds = new Set(
             layers
               .filter(
@@ -1311,7 +1771,12 @@ export function PdfCanvasViewport({
               editableLayerIds.has(a.layerId) &&
               evaluateAnnotationTimeVisual(a, timeFilter) !== 'hidden'
           );
-          const matchedIds = findAnnotationsInRect(eligible, rect, vpRef.current.zoom);
+          const matchedIds = findAnnotationsInMarquee(
+            eligible,
+            activeMarquee.startPdf,
+            activeMarquee.endPdf,
+            vpRef.current.zoom
+          );
           onSelectAnnotations(matchedIds);
         }
         return;
@@ -1333,6 +1798,23 @@ export function PdfCanvasViewport({
         const [a, b] = current.points;
         if (Math.hypot(b.x - a.x, b.y - a.y) >= 1) {
           onCreateAnnotation({ kind: 'measurement', points: [a, b] });
+        }
+        return;
+      }
+
+      if (current.snappedByHold) {
+        if (current.points.length >= 2) {
+          onCreateAnnotation({
+            kind: current.kind,
+            points: current.points,
+            isStraightRulerLine: current.isStraightRulerLine,
+            ...(current.isHighlightStyle
+              ? {
+                  overrideOpacity: 0.36,
+                  overrideStrokeWidthPt: strokeWidthPt * 3,
+                }
+              : {}),
+          });
         }
         return;
       }
@@ -1362,17 +1844,6 @@ export function PdfCanvasViewport({
         return;
       }
 
-      if (current.snappedByHold) {
-        if (current.points.length >= 2) {
-          onCreateAnnotation({
-            kind: current.kind,
-            points: current.points,
-            isStraightRulerLine: current.isStraightRulerLine,
-          });
-        }
-        return;
-      }
-
       const simplified = simplifyPolylineRdp(
         current.points,
         0.35 / Math.max(vpRef.current.zoom, 0.25)
@@ -1390,15 +1861,18 @@ export function PdfCanvasViewport({
       clearPenDwellTimer,
       layers,
       onCommitMoveAnnotations,
+      onCommitTransformAnnotations,
       onCreateAnnotation,
       onSelectAnnotations,
       pageNumber,
+      strokeWidthPt,
       timeFilter,
     ]
   );
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
+      onCanvasPointerDown?.();
       const pt = getLocalPoint(e.clientX, e.clientY);
       const vp = vpRef.current;
       const pdfPt = screenToPdf(vp, pt);
@@ -1458,7 +1932,7 @@ export function PdfCanvasViewport({
           }
 
           if (
-            (calibrationPick || alignPick || fingerDrawMode) &&
+            (calibrationPick || alignPick || (fingerDrawMode && activeTool !== 'pan')) &&
             activeDrawPointerIdRef.current === null &&
             activePickPressRef.current === null
           ) {
@@ -1524,6 +1998,7 @@ export function PdfCanvasViewport({
       flushPendingTouchTool,
       getLocalPoint,
       getRulerSpec,
+      onCanvasPointerDown,
       pendingMeasureStart,
     ]
   );
@@ -1532,20 +2007,30 @@ export function PdfCanvasViewport({
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const pt = getLocalPoint(e.clientX, e.clientY);
       const vp = vpRef.current;
-      let pdfPt = screenToPdf(vp, pt);
+      const rawPdfPt = screenToPdf(vp, pt);
+      rawHoverPdfRef.current = rawPdfPt;
 
-      if (calibrationPick && orthoSnapDeg > 0 && calibrationPick.pendingStart) {
-        pdfPt = snapOrthoStep(calibrationPick.pendingStart, pdfPt, orthoSnapDeg);
+      let pdfPt = rawPdfPt;
+      let hoverScreen = pt;
+      const snapAnchor =
+        calibrationPick?.pendingStart ??
+        (activeTool === 'measure' ? pendingMeasureStart : null);
+      if (snapAnchor && orthoSnapDeg > 0) {
+        pdfPt = snapOrthoStep(snapAnchor, rawPdfPt, orthoSnapDeg);
+        hoverScreen = {
+          x: pdfPt.x * vp.zoom + vp.offset_x,
+          y: pdfPt.y * vp.zoom + vp.offset_y,
+        };
       }
 
       if (e.pointerType === 'pen' || calibrationPick || alignPick || activeTool === 'measure') {
-        setHoverInfo({ pdf: pdfPt, screen: pt });
+        setHoverInfo({ pdf: pdfPt, screen: hoverScreen });
 
         if (
           e.pointerType === 'pen' &&
           activeDrawPointerIdRef.current === null &&
           rulerRef.current.visible &&
-          (activeTool === 'pen' || activeTool === 'highlighter')
+          activeTool === 'pen'
         ) {
           const spec = getRulerSpec(vp, rulerRef.current);
           const snap = snapToRulerEdge(spec, pdfPt, 24 / Math.max(vp.zoom, 0.25));
@@ -1586,11 +2071,7 @@ export function PdfCanvasViewport({
         if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
           touchesRef.current.set(e.pointerId, pt);
         }
-        const nextScreen = {
-          x: pdfPt.x * vp.zoom + vp.offset_x,
-          y: pdfPt.y * vp.zoom + vp.offset_y,
-        };
-        setHoverInfo({ pdf: pdfPt, screen: nextScreen });
+        setHoverInfo({ pdf: pdfPt, screen: hoverScreen });
         return;
       }
 
@@ -1712,6 +2193,7 @@ export function PdfCanvasViewport({
       getRulerSpec,
       onRulerChange,
       orthoSnapDeg,
+      pendingMeasureStart,
     ]
   );
 
@@ -1736,11 +2218,47 @@ export function PdfCanvasViewport({
         if (e.type !== 'pointercancel') {
           const vp = vpRef.current;
           let finalPdf = screenToPdf(vp, pt);
-          if (mode === 'calib' && calibrationPick && orthoSnapDeg > 0 && calibrationPick.pendingStart) {
+          if (
+            mode === 'calib' &&
+            calibrationPick &&
+            orthoSnapDeg > 0 &&
+            calibrationPick.pendingStart
+          ) {
             finalPdf = snapOrthoStep(calibrationPick.pendingStart, finalPdf, orthoSnapDeg);
           }
           if (mode === 'calib') {
             onCalibrationPointTap(finalPdf);
+          } else if (mode === 'measure') {
+            if (pendingMeasureStart) {
+              if (orthoSnapDeg > 0) {
+                finalPdf = snapOrthoStep(pendingMeasureStart, finalPdf, orthoSnapDeg);
+              }
+              if (
+                Math.hypot(
+                  finalPdf.x - pendingMeasureStart.x,
+                  finalPdf.y - pendingMeasureStart.y
+                ) >= 1
+              ) {
+                onCreateAnnotation({
+                  kind: 'measurement',
+                  points: [pendingMeasureStart, finalPdf],
+                });
+              }
+              setPendingMeasureStart(null);
+            } else {
+              setPendingMeasureStart(finalPdf);
+            }
+            rawHoverPdfRef.current = null;
+            setHoverInfo(null);
+          } else if (mode === 'checkmark') {
+            onCreateAnnotation({
+              kind: 'checkmark',
+              points: [finalPdf],
+              checkMarkStyle,
+              checkMarkScale,
+            });
+            rawHoverPdfRef.current = null;
+            setHoverInfo(null);
           } else {
             onAlignPointTap(finalPdf);
           }
@@ -1751,6 +2269,7 @@ export function PdfCanvasViewport({
         finishToolAction(pt);
       }
       if (e.type === 'pointerleave' || e.type === 'pointercancel') {
+        rawHoverPdfRef.current = null;
         setHoverInfo(null);
         setActiveSnapEdge(0);
       }
@@ -1765,12 +2284,16 @@ export function PdfCanvasViewport({
     [
       calibrationPick,
       cancelPendingTouchTool,
+      checkMarkScale,
+      checkMarkStyle,
       finishToolAction,
       flushPendingTouchTool,
       getLocalPoint,
       onAlignPointTap,
       onCalibrationPointTap,
+      onCreateAnnotation,
       orthoSnapDeg,
+      pendingMeasureStart,
     ]
   );
 
@@ -1815,7 +2338,8 @@ export function PdfCanvasViewport({
 
   const showLoupe = Boolean(
     hoverInfo &&
-      (loupeActive || (activeTool === 'measure' && pendingMeasureStart !== null))
+      (loupeActive ||
+        (!fingerDrawMode && activeTool === 'measure' && pendingMeasureStart !== null))
   );
 
   const dynamicInputSeg = calibrationPick?.pendingEndForInput
@@ -1831,7 +2355,11 @@ export function PdfCanvasViewport({
   return (
     <div
       ref={containerRef}
-      className="blueprint-canvas-surface relative h-full w-full overflow-hidden bg-[var(--surface-canvas)]"
+      className={`blueprint-canvas-surface relative h-full w-full overflow-hidden bg-[var(--surface-canvas)] ${
+        activeTool === 'pan' && !calibrationPick && !alignPick
+          ? 'cursor-grab active:cursor-grabbing'
+          : ''
+      }`}
       style={{
         backgroundImage: 'radial-gradient(var(--glass-grid-line) 1px, transparent 1px)',
         backgroundSize: '24px 24px',
@@ -1855,6 +2383,11 @@ export function PdfCanvasViewport({
 
       <canvas
         ref={markupCanvasRef}
+        className="pointer-events-none absolute left-0 top-0 h-full w-full"
+      />
+
+      <canvas
+        ref={overlayCanvasRef}
         className="pointer-events-none absolute left-0 top-0 h-full w-full"
       />
 
@@ -1952,6 +2485,21 @@ export function PdfCanvasViewport({
           }}
         >
           {liveLengthBadge.label}
+        </div>
+      )}
+
+      {/* Live Scale / Rotation Badge */}
+      {transformBadge && (
+        <div
+          className="liquid-glass-capsule tabular-nums pointer-events-none absolute left-0 top-0 z-30 rounded-full px-2.5 py-1 text-xs font-semibold text-[var(--on-surface)]"
+          style={{
+            transform: `translate(${transformBadge.screen.x + 14}px, ${Math.max(
+              transformBadge.screen.y - 34,
+              10
+            )}px)`,
+          }}
+        >
+          {transformBadge.label}
         </div>
       )}
 

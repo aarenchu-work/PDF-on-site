@@ -7,15 +7,12 @@ export function shouldDeferTouchToolUntilUp(params: {
   activeTool: ActiveTool;
   calibrationPickActive: boolean;
   alignPickActive: boolean;
-  hasPendingMeasureStart: boolean;
+  hasPendingMeasureStart?: boolean;
 }): boolean {
   if (params.calibrationPickActive || params.alignPickActive) {
     return false;
   }
   if (params.activeTool === 'count' || params.activeTool === 'text') {
-    return true;
-  }
-  if (params.activeTool === 'measure' && params.hasPendingMeasureStart) {
     return true;
   }
   return false;

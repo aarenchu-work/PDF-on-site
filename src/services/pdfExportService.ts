@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, StandardFonts, type PDFPage, type PDFFont } from 'pdf-lib';
+import { PDFDocument, rgb, radians, StandardFonts, type PDFPage, type PDFFont } from 'pdf-lib';
 import type {
   AnnotationRecord,
   CalibrationResult,
@@ -13,6 +13,12 @@ import {
   measureDistanceMm,
 } from '../wasm/cadCoreBridge';
 import { buildOcgConfigWithOverrides, loadPdfDocument } from './pdfService';
+import { getAnnotationCenter, rotatePointAround } from '../utils/selectionTransform';
+import {
+  getCheckMarkCircleRadiusPt,
+  getCheckMarkPolylinesForAnnotation,
+  getCheckMarkRadiusPt,
+} from '../utils/checkmarkGeometry';
 
 const MM_PER_PDF_PT = 25.4 / 72;
 
@@ -311,35 +317,75 @@ export async function exportAnnotatedPdfBlob(options: ExportPdfOptions): Promise
           drawPolylinePdf(pdfPage, [wing1, b, wing2], pageHeight, ann.color, ann.strokeWidthPt, alpha);
         } else if (ann.kind === 'rect' && ann.points.length >= 2) {
           const [a, b] = ann.points;
-          const minX = Math.min(a.x, b.x);
-          const maxY = Math.max(a.y, b.y);
-          pdfPage.drawRectangle({
-            x: minX,
-            y: pageHeight - maxY,
-            width: Math.abs(b.x - a.x),
-            height: Math.abs(b.y - a.y),
-            borderColor: hexToRgb(ann.color),
-            borderWidth: ann.strokeWidthPt,
-            opacity: alpha,
-          });
+          const rot = ann.rotationRad ?? 0;
+          if (Math.abs(rot) > 1e-6) {
+            const center = getAnnotationCenter(ann);
+            const corners = [
+              { x: a.x, y: a.y },
+              { x: b.x, y: a.y },
+              { x: b.x, y: b.y },
+              { x: a.x, y: b.y },
+              { x: a.x, y: a.y },
+            ].map((pt) => rotatePointAround(pt, center, rot));
+            drawPolylinePdf(pdfPage, corners, pageHeight, ann.color, ann.strokeWidthPt, alpha);
+          } else {
+            const minX = Math.min(a.x, b.x);
+            const maxY = Math.max(a.y, b.y);
+            pdfPage.drawRectangle({
+              x: minX,
+              y: pageHeight - maxY,
+              width: Math.abs(b.x - a.x),
+              height: Math.abs(b.y - a.y),
+              borderColor: hexToRgb(ann.color),
+              borderWidth: ann.strokeWidthPt,
+              opacity: alpha,
+            });
+          }
         } else if (ann.kind === 'ellipse' && ann.points.length >= 2) {
           const [a, b] = ann.points;
-          const center = toPdfLibPoint(
-            { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 },
-            pageHeight
-          );
-          pdfPage.drawEllipse({
-            x: center.x,
-            y: center.y,
-            xScale: Math.max(Math.abs(b.x - a.x) * 0.5, 0.5),
-            yScale: Math.max(Math.abs(b.y - a.y) * 0.5, 0.5),
-            borderColor: hexToRgb(ann.color),
-            borderWidth: ann.strokeWidthPt,
-            opacity: alpha,
-          });
+          const rot = ann.rotationRad ?? 0;
+          if (Math.abs(rot) > 1e-6) {
+            const cx = (a.x + b.x) * 0.5;
+            const cy = (a.y + b.y) * 0.5;
+            const rx = Math.max(Math.abs(b.x - a.x) * 0.5, 0.5);
+            const ry = Math.max(Math.abs(b.y - a.y) * 0.5, 0.5);
+            const pts: Vec2[] = [];
+            for (let i = 0; i <= 64; i++) {
+              const theta = (i / 64) * Math.PI * 2;
+              pts.push(
+                rotatePointAround(
+                  { x: cx + rx * Math.cos(theta), y: cy + ry * Math.sin(theta) },
+                  { x: cx, y: cy },
+                  rot
+                )
+              );
+            }
+            drawPolylinePdf(pdfPage, pts, pageHeight, ann.color, ann.strokeWidthPt, alpha);
+          } else {
+            const center = toPdfLibPoint(
+              { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 },
+              pageHeight
+            );
+            pdfPage.drawEllipse({
+              x: center.x,
+              y: center.y,
+              xScale: Math.max(Math.abs(b.x - a.x) * 0.5, 0.5),
+              yScale: Math.max(Math.abs(b.y - a.y) * 0.5, 0.5),
+              borderColor: hexToRgb(ann.color),
+              borderWidth: ann.strokeWidthPt,
+              opacity: alpha,
+            });
+          }
         } else if (ann.kind === 'cloud' && ann.points.length >= 2) {
           const cloudPts = generateRevisionCloudPoints(ann.points[0], ann.points[1], 12);
-          drawPolylinePdf(pdfPage, cloudPts, pageHeight, ann.color, ann.strokeWidthPt, alpha);
+          const rot = ann.rotationRad ?? 0;
+          const finalCloud =
+            Math.abs(rot) > 1e-6
+              ? cloudPts.map((pt) =>
+                  rotatePointAround(pt, getAnnotationCenter(ann), rot)
+                )
+              : cloudPts;
+          drawPolylinePdf(pdfPage, finalCloud, pageHeight, ann.color, ann.strokeWidthPt, alpha);
         } else if (ann.kind === 'measurement' && ann.points.length >= 2) {
           const [a, b] = ann.points;
           drawPolylinePdf(pdfPage, [a, b], pageHeight, ann.color, ann.strokeWidthPt, alpha);
@@ -380,9 +426,39 @@ export async function exportAnnotatedPdfBlob(options: ExportPdfOptions): Promise
             font,
             color: rgb(1, 1, 1),
           });
+        } else if (ann.kind === 'checkmark' && ann.points.length >= 1) {
+          const style = ann.checkMarkStyle ?? 'check';
+          const radius = getCheckMarkRadiusPt(
+            ann.strokeWidthPt,
+            ann.checkMarkScale ?? 1
+          );
+          if (style === 'circle') {
+            const center = toPdfLibPoint(ann.points[0], pageHeight);
+            pdfPage.drawCircle({
+              x: center.x,
+              y: center.y,
+              size: getCheckMarkCircleRadiusPt(radius),
+              borderColor: hexToRgb(ann.color),
+              borderWidth: ann.strokeWidthPt,
+              opacity: alpha,
+            });
+          } else {
+            const strokes = getCheckMarkPolylinesForAnnotation(ann);
+            for (const stroke of strokes) {
+              drawPolylinePdf(
+                pdfPage,
+                stroke,
+                pageHeight,
+                ann.color,
+                ann.strokeWidthPt,
+                alpha
+              );
+            }
+          }
         } else if (ann.kind === 'text' && ann.points.length >= 1) {
           const textVal = ann.text ?? '';
           const fontSize = ann.fontSizePt ?? 14;
+          const rot = ann.rotationRad ?? 0;
           if (isWinAnsiSafe(textVal)) {
             const pt = toPdfLibPoint(ann.points[0], pageHeight);
             pdfPage.drawText(textVal, {
@@ -392,6 +468,7 @@ export async function exportAnnotatedPdfBlob(options: ExportPdfOptions): Promise
               font,
               color: hexToRgb(ann.color),
               opacity: alpha,
+              ...(Math.abs(rot) > 1e-6 ? { rotate: radians(-rot) } : {}),
             });
           } else {
             await drawUnicodeTextAsImage(

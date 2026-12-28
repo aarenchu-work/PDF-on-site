@@ -1,7 +1,57 @@
-import type { AnnotationRecord, Language, LayerRecord } from '../types/models';
+import type {
+  AnnotationRecord,
+  CheckMarkStyle,
+  Language,
+  LayerRecord,
+} from '../types/models';
 
 const MEASURE_LAYER_NAMES = ['測量標註', 'Measurements'];
 const COUNT_LAYER_NAMES = ['點數統計', 'Count Markers'];
+
+const CHECKMARK_STYLE_LABELS: Record<
+  CheckMarkStyle,
+  { 'zh-TW': string; en: string }
+> = {
+  check: { 'zh-TW': '剔', en: 'Check' },
+  cross: { 'zh-TW': '叉', en: 'Cross' },
+  circle: { 'zh-TW': '圈', en: 'Circle' },
+  triangle: { 'zh-TW': '三角形', en: 'Triangle' },
+};
+
+const COLOR_LABELS: Record<string, { 'zh-TW': string; en: string }> = {
+  '#2665fd': { 'zh-TW': '藍色', en: 'Blue' },
+  '#ef4444': { 'zh-TW': '紅色', en: 'Red' },
+  '#facc15': { 'zh-TW': '黃色', en: 'Yellow' },
+  '#22c55e': { 'zh-TW': '綠色', en: 'Green' },
+  '#f8fafc': { 'zh-TW': '白色', en: 'White' },
+  '#0f172a': { 'zh-TW': '黑色', en: 'Black' },
+};
+
+export function getCheckmarkLayerName(
+  style: CheckMarkStyle,
+  color: string,
+  lang: Language,
+  separator = ' | '
+): string {
+  const normColor = color.toLowerCase();
+  const styleText = CHECKMARK_STYLE_LABELS[style][lang];
+  const colorText = COLOR_LABELS[normColor]?.[lang] ?? normColor.toUpperCase();
+  return lang === 'en'
+    ? `Check${separator}${styleText}${separator}${colorText}`
+    : `標記${separator}${styleText}${separator}${colorText}`;
+}
+
+export function getCheckmarkLayerCandidateNames(
+  style: CheckMarkStyle,
+  color: string
+): string[] {
+  return [
+    getCheckmarkLayerName(style, color, 'zh-TW'),
+    getCheckmarkLayerName(style, color, 'en'),
+    getCheckmarkLayerName(style, color, 'zh-TW', ' · '),
+    getCheckmarkLayerName(style, color, 'en', ' · '),
+  ];
+}
 
 export type ToolLayerResolution =
   | { kind: 'existing'; layerId: string }
@@ -96,4 +146,100 @@ export function resolveOrPlanToolLayer(params: {
       createdAt: new Date().toISOString(),
     },
   };
+}
+
+/**
+ * Resolves or auto-creates a dedicated document-scoped layer keyed by
+ * (markStyle, color) so only Check Marks with both the same color AND same
+ * symbol style share a layer.
+ */
+export function resolveOrPlanCheckmarkLayer(params: {
+  style: CheckMarkStyle;
+  color: string;
+  layers: LayerRecord[];
+  allProjectAnnotations: AnnotationRecord[];
+  projectId: string;
+  lang: Language;
+  createId?: () => string;
+}): ToolLayerResolution {
+  const {
+    style,
+    color,
+    layers,
+    allProjectAnnotations,
+    projectId,
+    lang,
+    createId = () => crypto.randomUUID(),
+  } = params;
+
+  const normColor = color.toLowerCase();
+  const docLayers = layers.filter((l) => l.scope === 'document');
+  const candidateNames = getCheckmarkLayerCandidateNames(style, color);
+
+  const pickPreferred = (candidates: LayerRecord[]): LayerRecord | undefined =>
+    candidates.find((l) => l.visible && !l.locked) ?? candidates[0];
+
+  // 1. Match canonical name for (style, color) — reuses even if empty
+  const namedMatches = docLayers.filter((l) => candidateNames.includes(l.name));
+  const bestNamed = pickPreferred(namedMatches);
+  if (bestNamed) {
+    return { kind: 'existing', layerId: bestNamed.id };
+  }
+
+  // 2. Match a renamed document-scoped layer whose checkmarks are purely this (style, color)
+  const checkmarksByLayer = new Map<string, Set<string>>();
+  for (const ann of allProjectAnnotations) {
+    if (ann.kind !== 'checkmark') continue;
+    const key = `${ann.checkMarkStyle ?? 'check'}|${ann.color.toLowerCase()}`;
+    const set = checkmarksByLayer.get(ann.layerId) ?? new Set<string>();
+    set.add(key);
+    checkmarksByLayer.set(ann.layerId, set);
+  }
+  const targetKey = `${style}|${normColor}`;
+  const homogeneousLayerMatches = docLayers.filter((l) => {
+    const keys = checkmarksByLayer.get(l.id);
+    return keys !== undefined && keys.size === 1 && keys.has(targetKey);
+  });
+  const bestHomogeneous = pickPreferred(homogeneousLayerMatches);
+  if (bestHomogeneous) {
+    return { kind: 'existing', layerId: bestHomogeneous.id };
+  }
+
+  // 3. Otherwise create a dedicated document-scoped layer for this (style, color)
+  const maxOrder = layers.reduce((m, l) => Math.max(m, l.order), -1);
+  return {
+    kind: 'create',
+    layer: {
+      id: createId(),
+      projectId,
+      name: getCheckmarkLayerName(style, color, lang),
+      scope: 'document',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      order: maxOrder + 1,
+      createdAt: new Date().toISOString(),
+    },
+  };
+}
+
+/**
+ * Computes the next sequential numeric layer name ("1", "2", "3", ...).
+ * Starts at "2" when any initial layer already exists, advancing beyond the
+ * highest existing positive integer name while avoiding collisions.
+ */
+export function getNextSequentialLayerName(layers: LayerRecord[]): string {
+  const existingNames = new Set(layers.map((l) => l.name.trim()));
+  let maxNum = layers.length === 0 ? 0 : 1;
+  for (const layer of layers) {
+    const trimmed = layer.name.trim();
+    if (/^[1-9]\d*$/.test(trimmed)) {
+      maxNum = Math.max(maxNum, Number(trimmed));
+    }
+  }
+  let candidate = maxNum + 1;
+  while (existingNames.has(String(candidate))) {
+    candidate += 1;
+  }
+  return String(candidate);
 }

@@ -306,6 +306,7 @@ export function VirtualRulerOverlay({
 
             <button
               type="button"
+              aria-pressed={ruler.angleSnapEnabled}
               data-tooltip={ruler.angleSnapEnabled ? t('ruler.snapOn') : t('ruler.snapOff')}
               onClick={onToggleAngleSnap}
               className={`inline-flex h-5 items-center gap-0.5 rounded-full border px-1.5 text-[10px] font-medium ${

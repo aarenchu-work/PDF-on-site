@@ -31,7 +31,7 @@ describe('touch gesture disambiguation & two-finger pan/zoom', () => {
         alignPickActive: false,
         hasPendingMeasureStart: true,
       })
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       shouldDeferTouchToolUntilUp({

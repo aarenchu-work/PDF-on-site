@@ -117,11 +117,12 @@ export interface ProjectRecord {
 
 export type ActiveTool =
   | 'select'
+  | 'pan'
   | 'pen'
-  | 'highlighter'
   | 'eraser'
   | 'measure'
   | 'count'
+  | 'checkmark'
   | 'text'
   | 'arrow'
   | 'rect'
@@ -146,11 +147,14 @@ export type AnnotationKind =
   | 'highlight'
   | 'measurement'
   | 'count'
+  | 'checkmark'
   | 'text'
   | 'arrow'
   | 'rect'
   | 'ellipse'
   | 'cloud';
+
+export type CheckMarkStyle = 'check' | 'cross' | 'circle' | 'triangle';
 
 export interface AnnotationRecord extends AnnotationTimestampMeta {
   id: string;
@@ -162,12 +166,16 @@ export interface AnnotationRecord extends AnnotationTimestampMeta {
   color: string;
   strokeWidthPt: number;
   opacity: number;
+  rotationRad?: number;
   isStraightRulerLine?: boolean;
   // Measurement metadata
   measureUnitOverride?: LengthUnit;
   // Count metadata
   countGroupId?: string;
   countNumber?: number;
+  // Check Mark metadata
+  checkMarkStyle?: CheckMarkStyle;
+  checkMarkScale?: number;
   // Text / Callout metadata
   text?: string;
   fontSizePt?: number;

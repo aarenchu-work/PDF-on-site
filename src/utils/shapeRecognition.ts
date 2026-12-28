@@ -4,6 +4,8 @@ import {
   simplifyPolylineRdp,
   snapOrthoStep,
 } from '../wasm/cadCoreBridge';
+import { getAnnotationCenter, rotatePointAround } from './selectionTransform';
+import { getCheckMarkPolylinesForAnnotation } from './checkmarkGeometry';
 
 export interface RecognizedShape {
   kind: AnnotationKind;
@@ -39,12 +41,13 @@ export function snapPointToAnnotations(
 ): Vec2 | null {
   if (annotations.length === 0) return null;
   const safeZoom = Math.max(zoom, 0.25);
-  const snapRadius = 12 / safeZoom;
+  const vertexSnapRadius = 28 / safeZoom;
+  const edgeSnapRadius = 22 / safeZoom;
 
   let bestVertex: Vec2 | null = null;
-  let bestVertexDist = snapRadius;
+  let bestVertexDist = vertexSnapRadius;
   let bestEdge: Vec2 | null = null;
-  let bestEdgeDist = snapRadius;
+  let bestEdgeDist = edgeSnapRadius;
 
   const considerVertex = (v: Vec2) => {
     const d = dist(pt, v);
@@ -69,17 +72,32 @@ export function snapPointToAnnotations(
       continue;
     }
 
+    if (ann.kind === 'checkmark' && ann.points.length >= 1) {
+      const strokes = getCheckMarkPolylinesForAnnotation(ann, 32);
+      for (const stroke of strokes) {
+        for (let i = 0; i < stroke.length; i++) {
+          considerVertex(stroke[i]);
+          if (i + 1 < stroke.length) {
+            considerSegment(stroke[i], stroke[i + 1]);
+          }
+        }
+      }
+      continue;
+    }
+
     if (ann.kind === 'text' && ann.points.length >= 1) {
       const fs = ann.fontSizePt ?? 14;
       const approxW = Math.max((ann.text?.length ?? 4) * fs * 0.6, 40);
       const approxH = fs * 1.4;
       const p = ann.points[0];
+      const rot = ann.rotationRad ?? 0;
+      const center = getAnnotationCenter(ann);
       const corners = [
         p,
         { x: p.x + approxW, y: p.y },
         { x: p.x + approxW, y: p.y + approxH },
         { x: p.x, y: p.y + approxH },
-      ];
+      ].map((c) => rotatePointAround(c, center, rot));
       for (let i = 0; i < 4; i++) {
         considerVertex(corners[i]);
         considerSegment(corners[i], corners[(i + 1) % 4]);
@@ -89,12 +107,14 @@ export function snapPointToAnnotations(
 
     if (ann.kind === 'rect' && ann.points.length >= 2) {
       const [p1, p2] = ann.points;
+      const rot = ann.rotationRad ?? 0;
+      const center = getAnnotationCenter(ann);
       const corners = [
         { x: p1.x, y: p1.y },
         { x: p2.x, y: p1.y },
         { x: p2.x, y: p2.y },
         { x: p1.x, y: p2.y },
-      ];
+      ].map((c) => rotatePointAround(c, center, rot));
       for (let i = 0; i < 4; i++) {
         considerVertex(corners[i]);
         considerSegment(corners[i], corners[(i + 1) % 4]);
@@ -108,15 +128,21 @@ export function snapPointToAnnotations(
       const cy = (a.y + b.y) * 0.5;
       const rx = Math.abs(b.x - a.x) * 0.5;
       const ry = Math.abs(b.y - a.y) * 0.5;
-      considerVertex({ x: cx, y: cy - ry });
-      considerVertex({ x: cx + rx, y: cy });
-      considerVertex({ x: cx, y: cy + ry });
-      considerVertex({ x: cx - rx, y: cy });
+      const rot = ann.rotationRad ?? 0;
+      const center = { x: cx, y: cy };
+      considerVertex(rotatePointAround({ x: cx, y: cy - ry }, center, rot));
+      considerVertex(rotatePointAround({ x: cx + rx, y: cy }, center, rot));
+      considerVertex(rotatePointAround({ x: cx, y: cy + ry }, center, rot));
+      considerVertex(rotatePointAround({ x: cx - rx, y: cy }, center, rot));
       const segments = 64;
       let prevPt: Vec2 | null = null;
       for (let i = 0; i <= segments; i++) {
         const theta = (i / segments) * Math.PI * 2;
-        const curPt = { x: cx + rx * Math.cos(theta), y: cy + ry * Math.sin(theta) };
+        const curPt = rotatePointAround(
+          { x: cx + rx * Math.cos(theta), y: cy + ry * Math.sin(theta) },
+          center,
+          rot
+        );
         if (prevPt) considerSegment(prevPt, curPt);
         prevPt = curPt;
       }
@@ -129,8 +155,14 @@ export function snapPointToAnnotations(
         ann.points[1],
         12 / safeZoom
       );
-      for (let i = 0; i < cloudPts.length - 1; i++) {
-        considerSegment(cloudPts[i], cloudPts[i + 1]);
+      const rot = ann.rotationRad ?? 0;
+      const center = getAnnotationCenter(ann);
+      const finalPts =
+        Math.abs(rot) > 1e-6
+          ? cloudPts.map((pt) => rotatePointAround(pt, center, rot))
+          : cloudPts;
+      for (let i = 0; i < finalPts.length - 1; i++) {
+        considerSegment(finalPts[i], finalPts[i + 1]);
       }
       continue;
     }
@@ -401,7 +433,7 @@ export function recognizePenShape(
 
   // 2. Closed shape checks (require sufficient closure and perimeter)
   const gap = dist(start, end);
-  if (gap > Math.max(diag * 0.3, 18 / safeZoom) || pathLen < diag * 1.85) {
+  if (gap > Math.max(diag * 0.35, 26 / safeZoom) || pathLen < diag * 1.85) {
     return null;
   }
 

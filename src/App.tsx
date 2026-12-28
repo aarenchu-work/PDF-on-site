@@ -145,13 +145,20 @@ export function App() {
     return (
       <>
         <EditorWorkspace
+          key={activeProject.id}
           project={activeProject}
+          projects={projects}
           glassTheme={glassTheme}
           onToggleGlassTheme={handleToggleGlassTheme}
           onBack={() => {
             setActiveProject(null);
             void refreshProjects();
           }}
+          onSelectProject={(nextProject) => {
+            setActiveProject(nextProject);
+            void refreshProjects();
+          }}
+          onRefreshProjects={refreshProjects}
           onProjectUpdated={(updated) => {
             setActiveProject(updated);
             setProjects((prev) =>

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   annotationIntersectsRect,
+  findAnnotationsInMarquee,
   findAnnotationsInRect,
   normalizeSelectionRect,
 } from '../selectionGeometry';
@@ -82,5 +83,61 @@ describe('selectionGeometry', () => {
 
     const edgeRect = normalizeSelectionRect({ x: -10, y: 50 }, { x: 20, y: 120 });
     expect(annotationIntersectsRect(bigFrame, edgeRect, 1)).toBe(true);
+  });
+
+  it('uses AutoCAD Window (L->R, enclosed only) vs Crossing (R->L, touching)', () => {
+    const insideStroke = makeAnn({
+      id: 'inside',
+      kind: 'stroke',
+      points: [
+        { x: 120, y: 120 },
+        { x: 160, y: 160 },
+      ],
+    });
+    const crossingStroke = makeAnn({
+      id: 'crossing',
+      kind: 'stroke',
+      points: [
+        { x: 50, y: 140 },
+        { x: 250, y: 140 },
+      ],
+    });
+    const list = [insideStroke, crossingStroke];
+
+    // Left-to-right (Window): only fully enclosed item is selected
+    expect(
+      findAnnotationsInMarquee(list, { x: 100, y: 100 }, { x: 200, y: 200 }, 1)
+    ).toEqual(['inside']);
+
+    // Right-to-left (Crossing): both enclosed and intersecting items are selected
+    expect(
+      findAnnotationsInMarquee(list, { x: 200, y: 200 }, { x: 100, y: 100 }, 1)
+    ).toEqual(['inside', 'crossing']);
+  });
+
+  it('selects check marks of all 4 styles under Window and Crossing marquees', () => {
+    const checkMark = makeAnn({
+      id: 'cm-check',
+      kind: 'checkmark',
+      checkMarkStyle: 'check',
+      points: [{ x: 150, y: 150 }],
+    });
+    const triMark = makeAnn({
+      id: 'cm-tri',
+      kind: 'checkmark',
+      checkMarkStyle: 'triangle',
+      points: [{ x: 260, y: 150 }],
+    });
+    const list = [checkMark, triMark];
+
+    // Window enclosing cm-check only
+    expect(
+      findAnnotationsInMarquee(list, { x: 120, y: 120 }, { x: 180, y: 180 }, 1)
+    ).toEqual(['cm-check']);
+
+    // Crossing touching triMark's left edge near 260 - 11.7*0.78 ~ 251
+    expect(
+      findAnnotationsInMarquee(list, { x: 256, y: 170 }, { x: 120, y: 120 }, 1)
+    ).toEqual(['cm-check', 'cm-tri']);
   });
 });

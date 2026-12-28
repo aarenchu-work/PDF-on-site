@@ -19,6 +19,12 @@ import {
   ArrowRightLeft,
   Copy,
   CheckCircle2,
+  Circle,
+  Triangle,
+  X,
+  ChevronRight,
+  ChevronDown,
+  MapPin,
 } from 'lucide-react';
 import type {
   AnnotationRecord,
@@ -71,6 +77,7 @@ interface SideDrawerProps {
   onChangeLayerOpacity: (layerId: string, opacity: number) => void;
   onMoveLayer: (layerId: string, direction: 'up' | 'down') => void;
   onDeleteLayer: (layerId: string) => void;
+  onJumpToAnnotation: (annotation: AnnotationRecord) => void;
   onOpenCopyLayerModal: () => void;
   pageAnnotations: AnnotationRecord[];
   allProjectAnnotations: AnnotationRecord[];
@@ -152,6 +159,7 @@ export function SideDrawer({
   onChangeLayerOpacity,
   onMoveLayer,
   onDeleteLayer,
+  onJumpToAnnotation,
   onOpenCopyLayerModal,
   pageAnnotations,
   allProjectAnnotations,
@@ -183,6 +191,9 @@ export function SideDrawer({
   const [newLayerScope, setNewLayerScope] = useState<'document' | 'page'>('document');
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [expandedMarkLayerIds, setExpandedMarkLayerIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupColor, setNewGroupColor] = useState(COUNT_COLORS[0]);
@@ -243,11 +254,24 @@ export function SideDrawer({
     setCheckpointLabel('');
   };
 
+  const activeTabIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.id === activeTab)
+  );
+
   return (
-    <aside className="liquid-glass-sheet liquid-glass-drawer-apple absolute bottom-3.5 right-3.5 top-[72px] z-20 flex w-80 max-w-[calc(100vw-88px)] flex-col overflow-hidden rounded-[24px] text-[var(--on-surface)]">
-      {/* Segmented Liquid Glass Tab Header */}
+    <aside className="liquid-glass-sheet liquid-glass-drawer-apple absolute bottom-3.5 right-[44px] top-[116px] z-20 flex w-80 max-w-[calc(100vw-60px)] flex-col overflow-hidden rounded-[24px] text-[var(--on-surface)]">
+      {/* Segmented Liquid Glass Tab Header (iOS sliding pill transition) */}
       <div className="border-b border-[var(--glass-divider)] p-2.5">
-        <div className="grid grid-cols-4 gap-1 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+        <div className="liquid-glass-sliding-track relative grid grid-cols-4 rounded-2xl bg-[var(--glass-well-bg)] p-1">
+          <div
+            aria-hidden="true"
+            className="liquid-glass-sliding-pill pointer-events-none absolute bottom-1 left-1 top-1 rounded-xl"
+            style={{
+              width: 'calc((100% - 8px) / 4)',
+              transform: `translate3d(${activeTabIndex * 100}%, 0, 0)`,
+            }}
+          />
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -255,13 +279,14 @@ export function SideDrawer({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
                 data-tooltip={tab.label}
                 data-tooltip-placement="bottom"
                 onClick={() => onTabChange(tab.id)}
-                className={`flex h-9 flex-col items-center justify-center rounded-xl text-[10px] font-medium transition-all ${
+                className={`relative z-10 flex h-9 flex-col items-center justify-center rounded-xl text-[10px] font-medium transition-colors duration-200 ${
                   active
-                    ? 'liquid-glass-btn-active'
-                    : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)] hover:text-[var(--on-surface)]'
+                    ? 'liquid-glass-btn-active font-semibold'
+                    : 'text-[var(--on-surface-muted)] hover:text-[var(--on-surface)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -347,6 +372,19 @@ export function SideDrawer({
                   const countInLayer = pageAnnotations.filter(
                     (a) => a.layerId === layer.id
                   ).length;
+                  const layerProjectAnns = allProjectAnnotations.filter(
+                    (a) => a.layerId === layer.id
+                  );
+                  const totalInLayer = layerProjectAnns.length;
+                  const layerCheckmarks = layerProjectAnns
+                    .filter((a) => a.kind === 'checkmark' && a.points.length >= 1)
+                    .sort((a, b) =>
+                      a.pageNumber !== b.pageNumber
+                        ? a.pageNumber - b.pageNumber
+                        : a.createdAt.localeCompare(b.createdAt)
+                    );
+                  const marksExpanded =
+                    expandedMarkLayerIds[layer.id] ?? isActive;
 
                   return (
                     <div
@@ -403,8 +441,20 @@ export function SideDrawer({
                               >
                                 {layer.name}
                               </span>
-                              <span className="tabular-nums shrink-0 rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2 py-0.5 text-[10px] text-[var(--on-surface-muted)]">
-                                {countInLayer}
+                              <span
+                                data-tooltip={
+                                  layer.scope === 'document'
+                                    ? t('layers.pageTotalCountHint', {
+                                        page: countInLayer,
+                                        total: totalInLayer,
+                                      })
+                                    : undefined
+                                }
+                                className="tabular-nums shrink-0 rounded-full border border-[var(--glass-btn-border)] bg-[var(--glass-btn-bg)] px-2 py-0.5 text-[10px] text-[var(--on-surface-muted)]"
+                              >
+                                {layer.scope === 'document'
+                                  ? `${countInLayer} / ${totalInLayer}`
+                                  : countInLayer}
                               </span>
                             </button>
                           )}
@@ -450,6 +500,7 @@ export function SideDrawer({
                           </button>
                           <button
                             type="button"
+                            aria-pressed={layer.locked}
                             data-tooltip={
                               layer.locked ? t('layers.unlockLayer') : t('layers.lockLayer')
                             }
@@ -457,10 +508,14 @@ export function SideDrawer({
                               layer.locked ? t('layers.unlockLayer') : t('layers.lockLayer')
                             }
                             onClick={() => onToggleLayerLocked(layer.id)}
-                            className="liquid-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
+                            className={`flex h-8 w-8 items-center justify-center rounded-full ${
+                              layer.locked
+                                ? 'liquid-glass-btn-active'
+                                : 'liquid-glass-btn'
+                            }`}
                           >
                             {layer.locked ? (
-                              <Lock className="h-4 w-4 text-[var(--warning)]" />
+                              <Lock className="h-4 w-4" />
                             ) : (
                               <Unlock className="h-4 w-4 text-[var(--on-surface-muted)]" />
                             )}
@@ -547,6 +602,74 @@ export function SideDrawer({
                               </button>
                             </div>
                           </div>
+                        </div>
+                      )}
+
+                      {layerCheckmarks.length > 0 && (
+                        <div className="mt-2 border-t border-[var(--glass-divider)] pt-1.5">
+                          <button
+                            type="button"
+                            aria-expanded={marksExpanded}
+                            onClick={() =>
+                              setExpandedMarkLayerIds((prev) => ({
+                                ...prev,
+                                [layer.id]: !marksExpanded,
+                              }))
+                            }
+                            className="flex w-full items-center justify-between rounded-lg px-1 py-0.5 text-[11px] font-medium text-[var(--on-surface-muted)] hover:text-[var(--on-surface)]"
+                          >
+                            <span className="flex items-center gap-1">
+                              {marksExpanded ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {t('layers.markListToggle', {
+                                  count: layerCheckmarks.length,
+                                })}
+                              </span>
+                            </span>
+                          </button>
+                          {marksExpanded && (
+                            <div className="mt-1 max-h-40 space-y-1 overflow-y-auto pr-0.5">
+                              {layerCheckmarks.map((mark, idx) => {
+                                const pt = mark.points[0];
+                                const MarkIcon =
+                                  mark.checkMarkStyle === 'cross'
+                                    ? X
+                                    : mark.checkMarkStyle === 'circle'
+                                      ? Circle
+                                      : mark.checkMarkStyle === 'triangle'
+                                        ? Triangle
+                                        : Check;
+                                return (
+                                  <button
+                                    key={mark.id}
+                                    type="button"
+                                    data-tooltip={t('layers.jumpToMarkHint')}
+                                    onClick={() => onJumpToAnnotation(mark)}
+                                    className="liquid-glass-btn flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-left text-[11px] transition-colors"
+                                  >
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                      <MarkIcon
+                                        className="h-3 w-3 shrink-0"
+                                        style={{ color: mark.color }}
+                                      />
+                                      <span className="tabular-nums font-medium text-[var(--on-surface)]">
+                                        #{idx + 1}
+                                      </span>
+                                      <span className="tabular-nums truncate text-[var(--on-surface-muted)]">
+                                        P.{mark.pageNumber} ({Math.round(pt.x)},{' '}
+                                        {Math.round(pt.y)})
+                                      </span>
+                                    </span>
+                                    <MapPin className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

@@ -116,7 +116,7 @@ export async function importPdfFiles(
     const initialLayer: LayerRecord = {
       id: crypto.randomUUID(),
       projectId,
-      name: lang === 'en' ? 'Site Markup' : '現場標註',
+      name: '1',
       scope: 'document',
       visible: true,
       locked: false,

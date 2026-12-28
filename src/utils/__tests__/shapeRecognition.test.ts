@@ -137,8 +137,9 @@ describe('recognizePenShape', () => {
       ],
     };
 
-    // Draw a line starting near rect's top-right corner (204, 103) and ending near line-1's edge (296, 155)
-    const handLine = sampleLine({ x: 204, y: 103 }, { x: 296, y: 155 }, 20, 0.8);
+    // Draw a line starting near rect's top-right corner (220, 112 -> ~19.7px away)
+    // and ending near line-1's edge (284, 155 -> 16px away)
+    const handLine = sampleLine({ x: 220, y: 112 }, { x: 284, y: 155 }, 20, 0.8);
     const recognized = recognizePenShape(handLine, 1, 0, [existingRect, existingLine]);
 
     expect(recognized?.kind).toBe('stroke');

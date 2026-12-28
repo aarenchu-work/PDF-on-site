@@ -9,6 +9,12 @@ import {
   generateRevisionCloudPoints,
   measureDistanceMm,
 } from '../wasm/cadCoreBridge';
+import { getAnnotationCenter } from './selectionTransform';
+import {
+  getCheckMarkCircleRadiusPt,
+  getCheckMarkPolylines,
+  getCheckMarkRadiusPt,
+} from './checkmarkGeometry';
 
 const MM_PER_PDF_PT = 25.4 / 72;
 
@@ -201,9 +207,24 @@ export function drawAnnotationItem(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
+  const hasRot =
+    Boolean(ann.rotationRad && Math.abs(ann.rotationRad) > 1e-6) &&
+    (ann.kind === 'rect' ||
+      ann.kind === 'ellipse' ||
+      ann.kind === 'cloud' ||
+      ann.kind === 'text' ||
+      ann.kind === 'checkmark');
+  const rotCenter = hasRot ? getAnnotationCenter(ann) : null;
+
   const drawShapeBody = (overrideStrokeColor?: string, extraWidth = 0) => {
     const color = overrideStrokeColor ?? ann.color;
     const width = ann.strokeWidthPt + extraWidth;
+    ctx.save();
+    if (rotCenter && ann.rotationRad) {
+      ctx.translate(rotCenter.x, rotCenter.y);
+      ctx.rotate(ann.rotationRad);
+      ctx.translate(-rotCenter.x, -rotCenter.y);
+    }
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
 
@@ -256,6 +277,20 @@ export function drawAnnotationItem(
         color,
         safeZoom
       );
+    } else if (ann.kind === 'checkmark' && ann.points.length >= 1) {
+      const pt = ann.points[0];
+      const style = ann.checkMarkStyle ?? 'check';
+      const radius = getCheckMarkRadiusPt(ann.strokeWidthPt, ann.checkMarkScale ?? 1);
+      if (style === 'circle') {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, getCheckMarkCircleRadiusPt(radius), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const strokes = getCheckMarkPolylines(style, pt, radius, 0);
+        for (const stroke of strokes) {
+          drawPolylinePath(ctx, stroke);
+        }
+      }
     } else if (ann.kind === 'text' && ann.points.length >= 1) {
       const pt = ann.points[0];
       const fontSize = ann.fontSizePt ?? 14;
@@ -281,6 +316,7 @@ export function drawAnnotationItem(
         ctx.fillText(line, pt.x, pt.y + i * lineH);
       });
     }
+    ctx.restore();
   };
 
   if (isTimeHighlighted) {

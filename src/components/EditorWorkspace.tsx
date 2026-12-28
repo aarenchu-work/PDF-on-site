@@ -4,11 +4,20 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  Eye,
+  EyeOff,
+  GitBranch,
+  Layers,
+  Lock,
   Maximize2,
-  PanelRight,
+  Minus,
   PenTool,
+  Plus,
   Highlighter,
   Eraser,
   SquareDashed,
@@ -30,6 +39,9 @@ import {
   Shapes,
   Sun,
   Moon,
+  Triangle,
+  Unlock,
+  X,
 } from 'lucide-react';
 import type { GlassTheme } from '../App';
 import type {
@@ -38,6 +50,7 @@ import type {
   AnnotationRecord,
   CalibrationResult,
   CalibrationSegment,
+  CheckMarkStyle,
   CountGroupRecord,
   CountMarkerShape,
   EraserMode,
@@ -98,7 +111,16 @@ import {
   applyWholeObjectErase,
   type HistoryCommand,
 } from '../state/history';
-import { resolveOrPlanToolLayer } from '../state/layerSelection';
+import {
+  getNextSequentialLayerName,
+  resolveOrPlanCheckmarkLayer,
+  resolveOrPlanToolLayer,
+} from '../state/layerSelection';
+import { getAnnotationCenter } from '../utils/selectionTransform';
+import {
+  buildAnnotationPropertyUpdatePairs,
+  resolvePropertyBarState,
+} from '../utils/propertyBarState';
 import { getAnnotationClipboard, setAnnotationClipboard } from '../state/clipboard';
 import { PdfCanvasViewport, type AlignPickSession } from './PdfCanvasViewport';
 import { SideDrawer, type DrawerTab } from './SideDrawer';
@@ -117,20 +139,75 @@ const PRESET_COLOR_KEYS: Record<string, string> = {
   '#0f172a': 'editor.colorBlack',
 };
 const PRESET_WIDTHS = [1.5, 3, 5, 8];
+type ShapeToolKind = 'rect' | 'ellipse' | 'cloud';
+const LAST_SHAPE_STORAGE_KEY = 'archpdf-last-shape';
+const LAST_CHECKMARK_STORAGE_KEY = 'archpdf-last-checkmark';
+const LAST_CHECKMARK_SCALE_STORAGE_KEY = 'archpdf-last-checkmark-scale';
+const CHECKMARK_SCALE_MIN = 0.4;
+const CHECKMARK_SCALE_MAX = 4.0;
+const CHECKMARK_SCALE_STEP = 0.1;
+
+function readLastShapeTool(): ShapeToolKind {
+  try {
+    const saved = window.localStorage.getItem(LAST_SHAPE_STORAGE_KEY);
+    if (saved === 'rect' || saved === 'ellipse' || saved === 'cloud') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'rect';
+}
+
+function readLastCheckMarkStyle(): CheckMarkStyle {
+  try {
+    const saved = window.localStorage.getItem(LAST_CHECKMARK_STORAGE_KEY);
+    if (
+      saved === 'check' ||
+      saved === 'cross' ||
+      saved === 'circle' ||
+      saved === 'triangle'
+    ) {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'check';
+}
+
+function readLastCheckMarkScale(): number {
+  try {
+    const raw = window.localStorage.getItem(LAST_CHECKMARK_SCALE_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= CHECKMARK_SCALE_MIN && parsed <= CHECKMARK_SCALE_MAX) {
+      return Math.round(parsed * 10) / 10;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 1;
+}
 
 interface EditorWorkspaceProps {
   project: ProjectRecord;
+  projects: ProjectRecord[];
   glassTheme: GlassTheme;
   onToggleGlassTheme: () => void;
   onBack: () => void;
+  onSelectProject: (nextProject: ProjectRecord) => void;
+  onRefreshProjects: () => Promise<void>;
   onProjectUpdated: (updated: ProjectRecord) => void;
 }
 
 export function EditorWorkspace({
   project,
+  projects,
   glassTheme,
   onToggleGlassTheme,
   onBack,
+  onSelectProject,
+  onRefreshProjects,
   onProjectUpdated,
 }: EditorWorkspaceProps) {
   const { t, i18n } = useTranslation();
@@ -169,13 +246,30 @@ export function EditorWorkspace({
   );
 
   const [versionNodes, setVersionNodes] = useState<VersionNodeRecord[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('layers');
+  const [projectMenuOpen, setProjectMenuOpen] = useState<boolean>(false);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const [fingerDrawMode, setFingerDrawMode] = useState<boolean>(false);
   const [orthoSnapDeg, setOrthoSnapDeg] = useState<OrthoSnapDeg>(0);
   const [penAutoShapeEnabled, setPenAutoShapeEnabled] = useState<boolean>(true);
+  const [penHighlighterEnabled, setPenHighlighterEnabled] = useState<boolean>(false);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('pen');
+  const [lastShapeTool, setLastShapeTool] = useState<ShapeToolKind>(() =>
+    readLastShapeTool()
+  );
+  const [checkMarkStyle, setCheckMarkStyle] = useState<CheckMarkStyle>(() =>
+    readLastCheckMarkStyle()
+  );
+  const [checkMarkScale, setCheckMarkScale] = useState<number>(() =>
+    readLastCheckMarkScale()
+  );
+  const [highlightedAnnotationId, setHighlightedAnnotationId] = useState<string | null>(
+    null
+  );
+  const highlightTimerRef = useRef<number | null>(null);
+  const pendingJumpAnnotationRef = useRef<AnnotationRecord | null>(null);
   const [eraserMode, setEraserMode] = useState<EraserMode>('object');
   const [measureMode, setMeasureMode] = useState<MeasureMode>('temporary');
   const [tempMeasurements, setTempMeasurements] = useState<AnnotationRecord[]>([]);
@@ -346,15 +440,58 @@ export function EditorWorkspace({
     [currentLang, currentPage, project.id]
   );
 
-  // Ensure dedicated layer whenever Count or Permanent Measurement mode becomes active
+  // Auto-select or auto-create a dedicated layer keyed by (markStyle, color)
+  const ensureDedicatedCheckmarkLayer = useCallback(
+    (style: CheckMarkStyle, color: string): LayerRecord | null => {
+      const layers = customLayersRef.current;
+      if (layers.length === 0) return null;
+      const resolution = resolveOrPlanCheckmarkLayer({
+        style,
+        color,
+        layers,
+        allProjectAnnotations: allProjectAnnotationsRef.current,
+        projectId: project.id,
+        lang: currentLang,
+      });
+
+      if (resolution.kind === 'existing') {
+        setActiveLayerId(resolution.layerId);
+        return layers.find((l) => l.id === resolution.layerId) ?? null;
+      }
+
+      const newLayer = resolution.layer;
+      customLayersRef.current = [...layers, newLayer];
+      setCustomLayers((prev) =>
+        prev.some((l) => l.name === newLayer.name && l.scope === newLayer.scope)
+          ? prev
+          : [...prev, newLayer]
+      );
+      setActiveLayerId(newLayer.id);
+      void saveLayer(newLayer);
+      return newLayer;
+    },
+    [currentLang, project.id]
+  );
+
+  // Ensure dedicated layer whenever Count, Permanent Measurement, or Check Mark (or its style/color) is active
   useEffect(() => {
     if (customLayers.length === 0) return;
     if (activeTool === 'count') {
       ensureDedicatedToolLayer('count');
     } else if (activeTool === 'measure' && measureMode === 'permanent') {
       ensureDedicatedToolLayer('measurement');
+    } else if (activeTool === 'checkmark') {
+      ensureDedicatedCheckmarkLayer(checkMarkStyle, strokeColor);
     }
-  }, [activeTool, customLayers.length, ensureDedicatedToolLayer, measureMode]);
+  }, [
+    activeTool,
+    checkMarkStyle,
+    customLayers.length,
+    ensureDedicatedCheckmarkLayer,
+    ensureDedicatedToolLayer,
+    measureMode,
+    strokeColor,
+  ]);
 
   // Ensure default Count Group exists when selecting count tool
   useEffect(() => {
@@ -384,10 +521,14 @@ export function EditorWorkspace({
     }
   }, [activeLayerId, currentPage, customLayers]);
 
-  // Escape key cancels active picking mode
+  // Keyboard shortcuts: Escape cancels picking, 'o' cycles 0 -> 15 -> 45 -> 0 ortho snap
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (projectMenuOpen) {
+          setProjectMenuOpen(false);
+          return;
+        }
         if (calibPick) {
           setCalibPick(null);
           setCalibModalOpen(true);
@@ -396,11 +537,47 @@ export function EditorWorkspace({
           setAlignPick(null);
           setCopyLayerOpen(true);
         }
+        return;
+      }
+
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key === 'o' || e.key === 'O')
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        setOrthoSnapDeg((prev) => (prev === 0 ? 15 : prev === 15 ? 45 : 0));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [alignPick, calibPick]);
+  }, [alignPick, calibPick, projectMenuOpen]);
+
+  // Close project switcher dropdown on outside pointerdown
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (
+        projectMenuRef.current &&
+        e.target instanceof Node &&
+        !projectMenuRef.current.contains(e.target)
+      ) {
+        setProjectMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutside, true);
+    return () => window.removeEventListener('pointerdown', handleOutside, true);
+  }, [projectMenuOpen]);
 
   // Auto-clear toast
   useEffect(() => {
@@ -419,11 +596,30 @@ export function EditorWorkspace({
     [activeCountGroupId, countGroups]
   );
 
+  const visiblePageLayers = useMemo(
+    () =>
+      customLayers.filter(
+        (l) => l.scope === 'document' || l.scope === currentPage
+      ),
+    [currentPage, customLayers]
+  );
+
   const selectedAnnotations = useMemo(() => {
     if (selectedAnnotationIds.length === 0) return [];
     const selectedSet = new Set(selectedAnnotationIds);
     return annotations.filter((a) => selectedSet.has(a.id));
   }, [annotations, selectedAnnotationIds]);
+
+  const propertyBarState = useMemo(
+    () =>
+      resolvePropertyBarState({
+        selectedAnnotations,
+        activeLayerId,
+        strokeColor,
+        strokeWidthPt,
+      }),
+    [activeLayerId, selectedAnnotations, strokeColor, strokeWidthPt]
+  );
 
   const hasHiddenOcg = useMemo(
     () => ocgLayers.some((o) => (pageConfig.ocgVisibility[o.id] ?? o.visible) === false),
@@ -438,9 +634,61 @@ export function EditorWorkspace({
     [containerSize.width, containerSize.height, pageSize.widthPt, pageSize.heightPt]
   );
 
+  const focusViewportOnAnnotation = useCallback(
+    (ann: AnnotationRecord) => {
+      if (containerSize.width <= 10 || containerSize.height <= 10) return;
+      const center = getAnnotationCenter(ann);
+      const targetZoom = Math.max(viewport.zoom, 1);
+      const visibleCenterX =
+        drawerOpen && containerSize.width > 520
+          ? (containerSize.width - 376) * 0.5
+          : containerSize.width * 0.5;
+      const visibleCenterY = containerSize.height * 0.5;
+
+      setViewport({
+        zoom: targetZoom,
+        offset_x: visibleCenterX - center.x * targetZoom,
+        offset_y: visibleCenterY - center.y * targetZoom,
+      });
+
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      setHighlightedAnnotationId(ann.id);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedAnnotationId((prev) => (prev === ann.id ? null : prev));
+      }, 1800);
+    },
+    [containerSize.height, containerSize.width, drawerOpen, viewport.zoom]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
   const handlePageSizeKnown = useCallback(
     (size: { widthPt: number; heightPt: number }) => {
       setPageSize(size);
+      const pendingJump = pendingJumpAnnotationRef.current;
+      if (
+        pendingJump &&
+        pendingJump.pageNumber === currentPage &&
+        containerSize.width > 10
+      ) {
+        pendingJumpAnnotationRef.current = null;
+        focusViewportOnAnnotation(pendingJump);
+        setHasFittedPage(currentPage);
+        setRuler((prev) => ({
+          ...prev,
+          center: { x: size.widthPt * 0.5, y: size.heightPt * 0.5 },
+        }));
+        return;
+      }
       if (hasFittedPage !== currentPage && containerSize.width > 10) {
         const next = computeFitViewport(
           size.widthPt,
@@ -457,7 +705,13 @@ export function EditorWorkspace({
         }));
       }
     },
-    [containerSize.height, containerSize.width, currentPage, hasFittedPage]
+    [
+      containerSize.height,
+      containerSize.width,
+      currentPage,
+      focusViewportOnAnnotation,
+      hasFittedPage,
+    ]
   );
 
   const goToPage = useCallback(
@@ -475,6 +729,18 @@ export function EditorWorkspace({
       onProjectUpdated(updated);
     },
     [currentPage, onProjectUpdated, project]
+  );
+
+  const handleJumpToAnnotation = useCallback(
+    (ann: AnnotationRecord) => {
+      if (ann.pageNumber === currentPage) {
+        focusViewportOnAnnotation(ann);
+        return;
+      }
+      pendingJumpAnnotationRef.current = ann;
+      goToPage(ann.pageNumber);
+    },
+    [currentPage, focusViewportOnAnnotation, goToPage]
   );
 
   // Native OCG handlers
@@ -691,7 +957,7 @@ export function EditorWorkspace({
 
   // Custom Layer CRUD
   const handleCreateLayer = useCallback(
-    (name: string, scope: 'document' | number) => {
+    (name: string, scope: 'document' | number): LayerRecord => {
       const maxOrder = customLayers.reduce((m, l) => Math.max(m, l.order), -1);
       const nextLayer: LayerRecord = {
         id: crypto.randomUUID(),
@@ -707,6 +973,7 @@ export function EditorWorkspace({
       setCustomLayers((prev) => [...prev, nextLayer]);
       setActiveLayerId(nextLayer.id);
       void saveLayer(nextLayer);
+      return nextLayer;
     },
     [customLayers, project.id]
   );
@@ -838,7 +1105,11 @@ export function EditorWorkspace({
       fontSizePt?: number;
       countGroupId?: string;
       countNumber?: number;
+      checkMarkStyle?: CheckMarkStyle;
+      checkMarkScale?: number;
       overrideColor?: string;
+      overrideOpacity?: number;
+      overrideStrokeWidthPt?: number;
     }) => {
       const ts = createTimestampMeta(timeFilter.newAnnotationPeriodOverride);
 
@@ -860,29 +1131,48 @@ export function EditorWorkspace({
         return;
       }
 
-      if (!activeLayer || !activeLayer.visible || activeLayer.locked) return;
+      const resolvedColor = params.overrideColor ?? strokeColor;
+      const resolvedCheckMarkStyle =
+        params.kind === 'checkmark'
+          ? (params.checkMarkStyle ?? checkMarkStyle)
+          : undefined;
+
+      let targetLayer = activeLayer;
+      if (params.kind === 'checkmark' && resolvedCheckMarkStyle) {
+        targetLayer =
+          ensureDedicatedCheckmarkLayer(resolvedCheckMarkStyle, resolvedColor) ??
+          activeLayer;
+      }
+
+      if (!targetLayer || !targetLayer.visible || targetLayer.locked) return;
 
       const item: AnnotationRecord = {
         id: crypto.randomUUID(),
         projectId: project.id,
         pageNumber: currentPage,
-        layerId: activeLayer.id,
+        layerId: targetLayer.id,
         kind: params.kind,
         points: params.points,
-        color: params.overrideColor ?? strokeColor,
+        color: resolvedColor,
         strokeWidthPt:
-          params.kind === 'highlight'
+          params.overrideStrokeWidthPt ??
+          (params.kind === 'highlight'
             ? strokeWidthPt * 3
             : params.kind === 'measurement'
               ? Math.max(strokeWidthPt, 1.8)
-              : strokeWidthPt,
-        opacity: 1,
+              : strokeWidthPt),
+        opacity: params.overrideOpacity ?? 1,
         isStraightRulerLine: params.isStraightRulerLine,
         text: params.text,
         fontSizePt: params.fontSizePt,
         textBgEnabled: true,
         countGroupId: params.countGroupId,
         countNumber: params.countNumber,
+        checkMarkStyle: resolvedCheckMarkStyle,
+        checkMarkScale:
+          params.kind === 'checkmark'
+            ? (params.checkMarkScale ?? checkMarkScale)
+            : undefined,
         ...ts,
       };
 
@@ -905,7 +1195,10 @@ export function EditorWorkspace({
     },
     [
       activeLayer,
+      checkMarkScale,
+      checkMarkStyle,
       currentPage,
+      ensureDedicatedCheckmarkLayer,
       measureMode,
       project.id,
       strokeColor,
@@ -940,6 +1233,41 @@ export function EditorWorkspace({
       void saveAnnotationsBulk(moved);
     }
   }, []);
+
+  const handlePreviewTransformAnnotations = useCallback(
+    (updatedItems: AnnotationRecord[]) => {
+      if (updatedItems.length === 0) return;
+      const updatedMap = new Map(updatedItems.map((u) => [u.id, u]));
+      setAnnotations((prev) => prev.map((a) => updatedMap.get(a.id) ?? a));
+    },
+    []
+  );
+
+  const handleCommitTransformAnnotations = useCallback(
+    (beforeItems: AnnotationRecord[], afterItems: AnnotationRecord[]) => {
+      if (afterItems.length === 0) return;
+      const afterMap = new Map(afterItems.map((a) => [a.id, a]));
+      const beforeMap = new Map(beforeItems.map((b) => [b.id, b]));
+      const pairs: Array<{ before: AnnotationRecord; after: AnnotationRecord }> = [];
+      for (const after of afterItems) {
+        const before = beforeMap.get(after.id);
+        if (before) pairs.push({ before, after });
+      }
+      setAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      setAllProjectAnnotations((prev) => prev.map((a) => afterMap.get(a.id) ?? a));
+      if (pairs.length > 0) {
+        setUndoStack((prev) => [
+          ...prev,
+          pairs.length === 1
+            ? { type: 'update', before: pairs[0].before, after: pairs[0].after }
+            : { type: 'batch_update', pairs },
+        ]);
+        setRedoStack([]);
+      }
+      void saveAnnotationsBulk(afterItems);
+    },
+    []
+  );
 
   const handleEraseHit = useCallback((annotationId: string) => {
     const res = applyWholeObjectErase(annotationsRef.current, annotationId);
@@ -1028,15 +1356,16 @@ export function EditorWorkspace({
     [annotations]
   );
 
-  const handleTransferAnnotationsLayer = useCallback(
-    (annotationIds: string[], targetLayerId: string) => {
-      const idSet = new Set(annotationIds);
-      const pairs: Array<{ before: AnnotationRecord; after: AnnotationRecord }> = [];
-      for (const a of annotations) {
-        if (idSet.has(a.id) && a.layerId !== targetLayerId) {
-          pairs.push({ before: a, after: { ...a, layerId: targetLayerId } });
-        }
-      }
+  const handleUpdateSelectedProperties = useCallback(
+    (
+      annotationIds: string[],
+      patch: Partial<Pick<AnnotationRecord, 'layerId' | 'color' | 'strokeWidthPt'>>
+    ) => {
+      const pairs = buildAnnotationPropertyUpdatePairs(
+        annotations,
+        annotationIds,
+        patch
+      );
       if (pairs.length === 0) return;
 
       const afterMap = new Map(pairs.map((p) => [p.after.id, p.after]));
@@ -1053,6 +1382,26 @@ export function EditorWorkspace({
     },
     [annotations]
   );
+
+  const handleTransferAnnotationsLayer = useCallback(
+    (annotationIds: string[], targetLayerId: string) => {
+      handleUpdateSelectedProperties(annotationIds, { layerId: targetLayerId });
+    },
+    [handleUpdateSelectedProperties]
+  );
+
+  const handleQuickAddSequentialLayer = useCallback(() => {
+    const nextName = getNextSequentialLayerName(customLayers);
+    const created = handleCreateLayer(nextName, 'document');
+    if (selectedAnnotationIds.length > 0) {
+      handleUpdateSelectedProperties(selectedAnnotationIds, { layerId: created.id });
+    }
+  }, [
+    customLayers,
+    handleCreateLayer,
+    handleUpdateSelectedProperties,
+    selectedAnnotationIds,
+  ]);
 
   const handleCopySelectedAnnotations = useCallback((items: AnnotationRecord[]) => {
     if (items.length === 0) return;
@@ -1302,22 +1651,87 @@ export function EditorWorkspace({
     [currentPage, project.id, refreshProjectMeta, t]
   );
 
+  const selectShapeTool = useCallback((shape: ShapeToolKind) => {
+    setLastShapeTool(shape);
+    setActiveTool(shape);
+    setSelectedAnnotationIds([]);
+    try {
+      window.localStorage.setItem(LAST_SHAPE_STORAGE_KEY, shape);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const selectCheckMarkStyle = useCallback((style: CheckMarkStyle) => {
+    setCheckMarkStyle(style);
+    setActiveTool('checkmark');
+    setSelectedAnnotationIds([]);
+    try {
+      window.localStorage.setItem(LAST_CHECKMARK_STORAGE_KEY, style);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const stepCheckMarkScale = useCallback((delta: number) => {
+    setCheckMarkScale((prev) => {
+      const next = Math.max(
+        CHECKMARK_SCALE_MIN,
+        Math.min(CHECKMARK_SCALE_MAX, Math.round((prev + delta) * 10) / 10)
+      );
+      try {
+        window.localStorage.setItem(LAST_CHECKMARK_SCALE_STORAGE_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const resetCheckMarkScale = useCallback(() => {
+    setCheckMarkScale(1);
+    try {
+      window.localStorage.setItem(LAST_CHECKMARK_SCALE_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const checkMarkToolIcon =
+    checkMarkStyle === 'cross'
+      ? X
+      : checkMarkStyle === 'circle'
+        ? Circle
+        : checkMarkStyle === 'triangle'
+          ? Triangle
+          : Check;
+
+  const shapeToolIcon =
+    lastShapeTool === 'ellipse'
+      ? Circle
+      : lastShapeTool === 'cloud'
+        ? Cloud
+        : Square;
+
   const toolButtons: {
     id: ActiveTool;
     icon: ComponentType<{ className?: string }>;
     title: string;
   }[] = [
     { id: 'select', icon: SquareDashed, title: t('editor.toolSelect') },
-    { id: 'pen', icon: PenTool, title: t('editor.toolPen') },
-    { id: 'highlighter', icon: Highlighter, title: t('editor.toolHighlighter') },
+    { id: 'pan', icon: Hand, title: t('editor.toolPan') },
+    {
+      id: 'pen',
+      icon: penHighlighterEnabled ? Highlighter : PenTool,
+      title: t('editor.toolPen'),
+    },
     { id: 'eraser', icon: Eraser, title: t('editor.toolEraser') },
     { id: 'measure', icon: AutoCadMeasureIcon, title: t('editor.toolMeasure') },
     { id: 'count', icon: Hash, title: t('editor.toolCount') },
+    { id: 'checkmark', icon: checkMarkToolIcon, title: t('editor.toolCheckmark') },
     { id: 'text', icon: Type, title: t('editor.toolText') },
     { id: 'arrow', icon: ArrowUpRight, title: t('editor.toolArrow') },
-    { id: 'rect', icon: Square, title: t('editor.toolRect') },
-    { id: 'ellipse', icon: Circle, title: t('editor.toolEllipse') },
-    { id: 'cloud', icon: Cloud, title: t('editor.toolCloud') },
+    { id: lastShapeTool, icon: shapeToolIcon, title: t('editor.toolShape') },
   ];
 
   const calibBadgeLabel = pageConfig.calibration
@@ -1338,7 +1752,11 @@ export function EditorWorkspace({
             fingerDrawMode={fingerDrawMode}
             orthoSnapDeg={orthoSnapDeg}
             penAutoShapeEnabled={penAutoShapeEnabled}
+            penHighlighterEnabled={penHighlighterEnabled}
             activeTool={activeTool}
+            checkMarkStyle={checkMarkStyle}
+            checkMarkScale={checkMarkScale}
+            highlightedAnnotationId={highlightedAnnotationId}
             eraserMode={eraserMode}
             measureMode={measureMode}
             temporaryMeasurements={activeTool === 'measure' ? tempMeasurements : []}
@@ -1362,12 +1780,13 @@ export function EditorWorkspace({
             onCreateAnnotation={handleCreateAnnotation}
             onMoveAnnotations={handleMoveAnnotations}
             onCommitMoveAnnotations={handleCommitMoveAnnotations}
+            onPreviewTransformAnnotations={handlePreviewTransformAnnotations}
+            onCommitTransformAnnotations={handleCommitTransformAnnotations}
             onEraseHit={handleEraseHit}
             onErasePathSplit={handleErasePathSplit}
             onSelectAnnotations={(annIds) => {
               setSelectedAnnotationIds(annIds);
               if (annIds.length > 0) {
-                setDrawerOpen(true);
                 setDrawerTab('time');
               }
             }}
@@ -1393,6 +1812,9 @@ export function EditorWorkspace({
             }
             onCalibrationDynamicDiscard={handleCalibrationDynamicDiscard}
             onAlignPointTap={handleAlignPointTap}
+            onCanvasPointerDown={() => {
+              if (drawerOpen) setDrawerOpen(false);
+            }}
           />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-[var(--on-surface-muted)]">
@@ -1402,9 +1824,16 @@ export function EditorWorkspace({
       </div>
 
       {/* Top Floating Liquid Glass 3-Capsule Toolbar */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 lg:flex-nowrap">
-        {/* Left Capsule: Back + Project Name */}
-        <div className="liquid-glass-capsule pointer-events-auto flex h-11 min-w-0 items-center gap-2 rounded-full px-1.5 pr-3.5">
+      <header
+        className={`pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-center justify-between gap-2 px-3.5 pt-3 lg:flex-nowrap ${
+          projectMenuOpen ? 'z-40' : 'z-30'
+        }`}
+      >
+        {/* Left Capsule: Back + Project Switcher Dropdown */}
+        <div
+          ref={projectMenuRef}
+          className="liquid-glass-capsule pointer-events-auto relative flex h-11 min-w-0 items-center gap-1.5 rounded-full px-1.5 pr-2"
+        >
           <button
             type="button"
             data-tooltip={t('common.backToBookshelf')}
@@ -1417,19 +1846,95 @@ export function EditorWorkspace({
             <span className="hidden 2xl:inline">{t('common.backToBookshelf')}</span>
           </button>
 
-          <div className="min-w-0 max-w-[130px] sm:max-w-[175px]">
-            <div className="truncate text-xs font-semibold text-[var(--on-surface)]">
-              {project.name}
+          <button
+            type="button"
+            aria-expanded={projectMenuOpen}
+            aria-pressed={projectMenuOpen}
+            aria-haspopup="listbox"
+            aria-label={t('editor.switchProject')}
+            data-tooltip={t('editor.switchProject')}
+            data-tooltip-placement="bottom"
+            onClick={() => {
+              setProjectMenuOpen((prev) => {
+                const next = !prev;
+                if (next) void onRefreshProjects();
+                return next;
+              });
+            }}
+            className={`flex min-w-0 max-w-[155px] sm:max-w-[210px] items-center gap-1.5 rounded-full px-2.5 py-1 text-left transition-colors ${
+              projectMenuOpen
+                ? 'liquid-glass-btn-active'
+                : 'hover:bg-[var(--glass-btn-hover)] text-[var(--on-surface)]'
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-semibold">{project.name}</div>
+              <div
+                className={`truncate text-[10px] ${
+                  projectMenuOpen ? 'opacity-80' : 'text-[var(--on-surface-muted)]'
+                }`}
+              >
+                {activeTool === 'measure' && measureMode === 'temporary'
+                  ? t('editor.measureTemporary')
+                  : activeLayer
+                    ? activeLayer.name
+                    : ''}{' '}
+                · {fingerDrawMode ? t('editor.fingerHint') : t('editor.pencilHint')}
+              </div>
             </div>
-            <div className="truncate text-[10px] text-[var(--on-surface-muted)]">
-              {activeTool === 'measure' && measureMode === 'temporary'
-                ? t('editor.measureTemporary')
-                : activeLayer
-                  ? activeLayer.name
-                  : ''}{' '}
-              · {fingerDrawMode ? t('editor.fingerHint') : t('editor.pencilHint')}
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                projectMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {projectMenuOpen && (
+            <div
+              role="listbox"
+              aria-label={t('editor.switchProject')}
+              className="liquid-glass-sheet absolute left-0 top-[calc(100%+8px)] z-50 w-72 sm:w-80 rounded-2xl p-1.5"
+            >
+              <div className="max-h-72 space-y-1 overflow-y-auto overscroll-contain pr-0.5">
+                {projects.map((item) => {
+                  const isCurrent = item.id === project.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        if (!isCurrent) {
+                          onSelectProject(item);
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors ${
+                        isCurrent
+                          ? 'liquid-glass-btn-active'
+                          : 'liquid-glass-btn'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold">
+                          {item.name}
+                        </div>
+                        <div
+                          className={`truncate text-[10px] ${
+                            isCurrent ? 'opacity-80' : 'text-[var(--on-surface-muted)]'
+                          }`}
+                        >
+                          {item.fileName} · {item.pageCount} {t('common.pages')}
+                        </div>
+                      </div>
+                      {isCurrent && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Center Capsule: Undo/Redo + Page Navigation + Zoom + Scale Calibration */}
@@ -1535,6 +2040,20 @@ export function EditorWorkspace({
 
           <button
             type="button"
+            aria-pressed={ruler.visible}
+            data-tooltip={t('editor.toolRuler')}
+            data-tooltip-placement="bottom"
+            aria-label={t('editor.toolRuler')}
+            onClick={handleToggleRuler}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${
+              ruler.visible ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
+            }`}
+          >
+            <Ruler className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             aria-pressed={orthoSnapDeg !== 0}
             data-tooltip={
               orthoSnapDeg === 0
@@ -1556,7 +2075,7 @@ export function EditorWorkspace({
             }
             className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full px-2.5 text-xs ${
               orthoSnapDeg !== 0
-                ? 'liquid-glass-cta font-semibold'
+                ? 'liquid-glass-btn-active font-semibold'
                 : 'liquid-glass-btn font-medium'
             }`}
           >
@@ -1582,7 +2101,7 @@ export function EditorWorkspace({
             onClick={() => setFingerDrawMode((prev) => !prev)}
             className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs ${
               fingerDrawMode
-                ? 'liquid-glass-cta font-semibold'
+                ? 'liquid-glass-btn-active font-semibold'
                 : 'liquid-glass-btn font-medium'
             }`}
           >
@@ -1617,213 +2136,520 @@ export function EditorWorkspace({
               <Moon className="h-3.5 w-3.5 text-[var(--on-surface)]" />
             )}
           </button>
-
-          <button
-            type="button"
-            data-tooltip={drawerOpen ? t('editor.closeInspector') : t('editor.openInspector')}
-            data-tooltip-placement="bottom"
-            aria-label={drawerOpen ? t('editor.closeInspector') : t('editor.openInspector')}
-            onClick={() => setDrawerOpen((prev) => !prev)}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${
-              drawerOpen ? 'liquid-glass-btn-active' : 'liquid-glass-btn'
-            }`}
-          >
-            <PanelRight className="h-4 w-4" />
-          </button>
         </div>
       </header>
 
-      {/* Left Floating Vertical Liquid Glass Tool Dock */}
-      <div className="liquid-glass-capsule absolute bottom-3.5 left-3.5 top-[72px] z-20 flex w-14 flex-col items-center gap-1.5 overflow-y-auto rounded-[28px] py-2.5">
-        {toolButtons.map((tool) => {
-          const Icon = tool.icon;
-          const active = activeTool === tool.id;
-          return (
-            <button
-              key={tool.id}
-              type="button"
-              data-tooltip={tool.title}
-              data-tooltip-placement="right"
-              aria-label={tool.title}
-              onClick={() => {
-                setActiveTool(tool.id);
-                if (tool.id !== 'select') setSelectedAnnotationIds([]);
-                if (tool.id === 'count' || tool.id === 'measure') {
-                  setDrawerTab('measure');
-                }
-              }}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
-                active
-                  ? 'liquid-glass-btn-active'
-                  : 'border border-transparent text-[var(--on-surface)] opacity-85 hover:border-[var(--glass-btn-border)] hover:bg-[var(--glass-btn-hover)] hover:opacity-100'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-            </button>
-          );
-        })}
-
-        <div className="my-0.5 h-px w-7 shrink-0 bg-[var(--glass-divider)]" />
-
-        <button
-          type="button"
-          data-tooltip={t('editor.toolRuler')}
-          data-tooltip-placement="right"
-          aria-label={t('editor.toolRuler')}
-          onClick={handleToggleRuler}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
-            ruler.visible
-              ? 'liquid-glass-btn-active'
-              : 'border border-transparent text-[var(--on-surface)] opacity-85 hover:border-[var(--glass-btn-border)] hover:bg-[var(--glass-btn-hover)] hover:opacity-100'
-          }`}
-        >
-          <Ruler className="h-4 w-4" />
-        </button>
-
-        <div className="my-0.5 h-px w-7 shrink-0 bg-[var(--glass-divider)]" />
-
-        <div className="grid shrink-0 grid-cols-2 gap-1.5 px-1">
-          {PRESET_COLORS.map((c) => {
-            const colorLabel = PRESET_COLOR_KEYS[c] ? t(PRESET_COLOR_KEYS[c]) : c;
+      {/* Left Floating Compact Vertical Liquid Glass Tool Dock (Drawing Tools only) */}
+      <div className="liquid-glass-capsule absolute left-3.5 top-[68px] z-20 flex max-h-[calc(100vh-84px)] w-10 flex-col items-center gap-1 overflow-y-auto rounded-[20px] py-1">
+        <div className="liquid-glass-sliding-track relative flex shrink-0 flex-col items-center gap-1">
+          {(() => {
+            const activeToolIdx = toolButtons.findIndex((tb) => tb.id === activeTool);
+            if (activeToolIdx < 0) return null;
+            return (
+              <div
+                aria-hidden="true"
+                className="liquid-glass-sliding-pill pointer-events-none absolute left-0 top-0 h-8 w-8 rounded-full"
+                style={{
+                  transform: `translate3d(0, ${activeToolIdx * 36}px, 0)`,
+                }}
+              />
+            );
+          })()}
+          {toolButtons.map((tool) => {
+            const Icon = tool.icon;
+            const active = activeTool === tool.id;
             return (
               <button
-                key={c}
+                key={tool.id}
                 type="button"
-                data-tooltip={colorLabel}
+                aria-pressed={active}
+                data-tooltip={tool.title}
                 data-tooltip-placement="right"
-                aria-label={colorLabel}
-                onClick={() => setStrokeColor(c)}
-                className={`h-4 w-4 rounded-full border transition-transform ${
-                  strokeColor === c
-                    ? 'scale-110 border-[var(--on-surface)] ring-2 ring-[var(--primary)]/70'
-                    : 'border-[var(--glass-btn-border)] hover:scale-105'
+                aria-label={tool.title}
+                onClick={() => {
+                  setActiveTool(tool.id);
+                  if (tool.id !== 'select') setSelectedAnnotationIds([]);
+                  if (tool.id === 'count' || tool.id === 'measure') {
+                    setDrawerTab('measure');
+                  }
+                }}
+                className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 ${
+                  active
+                    ? 'liquid-glass-btn-active'
+                    : 'border border-transparent text-[var(--on-surface)] opacity-85 hover:bg-[var(--glass-btn-hover)] hover:opacity-100'
                 }`}
-                style={{ backgroundColor: c }}
-              />
+              >
+                <Icon className="h-4 w-4" />
+              </button>
             );
           })}
         </div>
-
-        <div className="flex shrink-0 flex-col gap-1 pt-0.5">
-          {PRESET_WIDTHS.map((w) => (
-            <button
-              key={w}
-              type="button"
-              data-tooltip={t('editor.strokeWidthHint', { width: w })}
-              data-tooltip-placement="right"
-              onClick={() => setStrokeWidthPt(w)}
-              className={`tabular-nums flex h-6 w-10 items-center justify-center rounded-full text-[10px] font-medium ${
-                strokeWidthPt === w
-                  ? 'liquid-glass-btn-active'
-                  : 'liquid-glass-btn text-[var(--on-surface-muted)]'
-              }`}
-            >
-              {w}pt
-            </button>
-          ))}
-        </div>
       </div>
 
-      {/* Pen Auto-Shape Floating Sub-bar */}
-      {activeTool === 'pen' && !calibPick && !alignPick && (
-        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
-          <button
-            type="button"
-            aria-pressed={penAutoShapeEnabled}
-            data-tooltip={t('editor.penAutoShapeHint')}
-            data-tooltip-placement="bottom"
-            onClick={() => setPenAutoShapeEnabled((prev) => !prev)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${
-              penAutoShapeEnabled
-                ? 'liquid-glass-btn-active'
-                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
-            }`}
-          >
-            <Shapes className="h-3.5 w-3.5" />
-            {t('editor.penAutoShape')}
-          </button>
-        </div>
-      )}
+      {/* Top Row 2: Tool Sub-bar (Left) + AutoCAD Property Bar (Right) */}
+      <div className="pointer-events-none absolute inset-x-0 top-[68px] z-20 flex flex-wrap items-center justify-between gap-2 pl-[64px] pr-3.5">
+        <div className="pointer-events-auto flex items-center">
+          {/* Check Mark Mode Floating Sub-bar */}
+          {activeTool === 'checkmark' && !calibPick && !alignPick && (
+            <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
+              <div className="liquid-glass-sliding-track relative flex items-center gap-1">
+                {(() => {
+                  const markOptions = [
+                    { id: 'check', icon: Check, label: t('editor.checkmarkCheck') },
+                    { id: 'cross', icon: X, label: t('editor.checkmarkCross') },
+                    { id: 'circle', icon: Circle, label: t('editor.checkmarkCircle') },
+                    { id: 'triangle', icon: Triangle, label: t('editor.checkmarkTriangle') },
+                  ] as const;
+                  const activeMarkIdx = Math.max(
+                    0,
+                    markOptions.findIndex((m) => m.id === checkMarkStyle)
+                  );
+                  return (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="liquid-glass-sliding-pill pointer-events-none absolute left-0 top-0 h-8 w-8 rounded-full"
+                        style={{
+                          transform: `translate3d(${activeMarkIdx * 36}px, 0, 0)`,
+                        }}
+                      />
+                      {markOptions.map((mark) => {
+                        const isSelected = checkMarkStyle === mark.id;
+                        const MarkIcon = mark.icon;
+                        return (
+                          <button
+                            key={mark.id}
+                            type="button"
+                            aria-pressed={isSelected}
+                            aria-label={mark.label}
+                            data-tooltip={mark.label}
+                            data-tooltip-placement="bottom"
+                            onClick={() => selectCheckMarkStyle(mark.id)}
+                            className={`relative z-10 inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors duration-200 ${
+                              isSelected
+                                ? 'liquid-glass-btn-active'
+                                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                            }`}
+                          >
+                            <MarkIcon className="h-4 w-4" />
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+              </div>
 
-      {/* Measure Mode Floating Sub-bar */}
-      {activeTool === 'measure' && !calibPick && !alignPick && (
-        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
-          <button
-            type="button"
-            data-tooltip={t('editor.measureTempHint')}
-            data-tooltip-placement="bottom"
-            onClick={() => setMeasureMode('temporary')}
-            className={`h-7 rounded-full px-3 text-xs font-medium ${
-              measureMode === 'temporary'
-                ? 'liquid-glass-btn-active'
-                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
-            }`}
-          >
-            {t('editor.measureTemporary')}
-          </button>
-          <button
-            type="button"
-            data-tooltip={t('editor.measurePermHint')}
-            data-tooltip-placement="bottom"
-            onClick={() => {
-              setMeasureMode('permanent');
-              ensureDedicatedToolLayer('measurement');
-            }}
-            className={`h-7 rounded-full px-3 text-xs font-medium ${
-              measureMode === 'permanent'
-                ? 'liquid-glass-btn-active'
-                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
-            }`}
-          >
-            {t('editor.measurePermanent')}
-          </button>
-          {tempMeasurements.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setTempMeasurements([])}
-              className="h-7 rounded-full px-2.5 text-xs font-medium text-[var(--error)] hover:bg-[var(--glass-btn-hover)]"
-            >
-              {t('editor.measureClearTemp', { count: tempMeasurements.length })}
-            </button>
+              <div className="mx-0.5 h-5 w-px bg-[var(--glass-divider)]" />
+
+              <button
+                type="button"
+                disabled={checkMarkScale <= CHECKMARK_SCALE_MIN}
+                aria-label={t('editor.checkmarkDecreaseSize')}
+                data-tooltip={t('editor.checkmarkDecreaseSize')}
+                data-tooltip-placement="bottom"
+                onClick={() => stepCheckMarkScale(-CHECKMARK_SCALE_STEP)}
+                className="liquid-glass-btn inline-flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={t('editor.checkmarkResetSize')}
+                data-tooltip={t('editor.checkmarkResetSize')}
+                data-tooltip-placement="bottom"
+                onClick={resetCheckMarkScale}
+                className="tabular-nums h-7 min-w-[42px] rounded-full px-1.5 text-center text-[11px] font-semibold text-[var(--on-surface)] transition-colors hover:bg-[var(--glass-btn-hover)]"
+              >
+                {Math.round(checkMarkScale * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={checkMarkScale >= CHECKMARK_SCALE_MAX}
+                aria-label={t('editor.checkmarkIncreaseSize')}
+                data-tooltip={t('editor.checkmarkIncreaseSize')}
+                data-tooltip-placement="bottom"
+                onClick={() => stepCheckMarkScale(CHECKMARK_SCALE_STEP)}
+                className="liquid-glass-btn inline-flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Shape Mode Floating Sub-bar */}
+          {(activeTool === 'rect' || activeTool === 'ellipse' || activeTool === 'cloud') &&
+            !calibPick &&
+            !alignPick && (
+              <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
+                {(
+                  [
+                    { id: 'rect', icon: Square, label: t('editor.toolRect') },
+                    { id: 'ellipse', icon: Circle, label: t('editor.toolEllipse') },
+                    { id: 'cloud', icon: Cloud, label: t('editor.toolCloud') },
+                  ] as const
+                ).map((shape) => {
+                  const isSelected = activeTool === shape.id;
+                  const ShapeIcon = shape.icon;
+                  return (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => selectShapeTool(shape.id)}
+                      className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs ${
+                        isSelected
+                          ? 'liquid-glass-btn-active font-semibold'
+                          : 'font-medium text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                      }`}
+                    >
+                      <ShapeIcon className="h-3.5 w-3.5" />
+                      {shape.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+          {/* Pen Mode Floating Sub-bar */}
+          {activeTool === 'pen' && !calibPick && !alignPick && (
+            <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
+              <button
+                type="button"
+                aria-pressed={penAutoShapeEnabled}
+                data-tooltip={t('editor.penAutoShapeHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => setPenAutoShapeEnabled((prev) => !prev)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs ${
+                  penAutoShapeEnabled
+                    ? 'liquid-glass-btn-active font-semibold'
+                    : 'font-medium text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                <Shapes className="h-3.5 w-3.5" />
+                {t('editor.penAutoShape')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={penHighlighterEnabled}
+                data-tooltip={t('editor.penHighlighterHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => setPenHighlighterEnabled((prev) => !prev)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs ${
+                  penHighlighterEnabled
+                    ? 'liquid-glass-btn-active font-semibold'
+                    : 'font-medium text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                <Highlighter className="h-3.5 w-3.5" />
+                {t('editor.penHighlighter')}
+              </button>
+            </div>
+          )}
+
+          {/* Measure Mode Floating Sub-bar */}
+          {activeTool === 'measure' && !calibPick && !alignPick && (
+            <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
+              <button
+                type="button"
+                aria-pressed={measureMode === 'temporary'}
+                data-tooltip={t('editor.measureTempHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => setMeasureMode('temporary')}
+                className={`h-7 rounded-full px-3 text-xs ${
+                  measureMode === 'temporary'
+                    ? 'liquid-glass-btn-active font-semibold'
+                    : 'font-medium text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                {t('editor.measureTemporary')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={measureMode === 'permanent'}
+                data-tooltip={t('editor.measurePermHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => {
+                  setMeasureMode('permanent');
+                  ensureDedicatedToolLayer('measurement');
+                }}
+                className={`h-7 rounded-full px-3 text-xs ${
+                  measureMode === 'permanent'
+                    ? 'liquid-glass-btn-active font-semibold'
+                    : 'font-medium text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                {t('editor.measurePermanent')}
+              </button>
+            </div>
+          )}
+
+          {/* Eraser Mode Floating Sub-bar */}
+          {activeTool === 'eraser' && !calibPick && !alignPick && (
+            <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
+              <button
+                type="button"
+                aria-pressed={eraserMode === 'object'}
+                data-tooltip={t('editor.eraserObjectHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => setEraserMode('object')}
+                className={`h-7 rounded-full px-3 text-xs font-medium ${
+                  eraserMode === 'object'
+                    ? 'liquid-glass-btn-active'
+                    : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                {t('editor.eraserObject')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={eraserMode === 'path'}
+                data-tooltip={t('editor.eraserPathHint')}
+                data-tooltip-placement="bottom"
+                onClick={() => setEraserMode('path')}
+                className={`h-7 rounded-full px-3 text-xs font-medium ${
+                  eraserMode === 'path'
+                    ? 'liquid-glass-btn-active'
+                    : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                }`}
+              >
+                {t('editor.eraserPath')}
+              </button>
+            </div>
           )}
         </div>
-      )}
 
-      {/* Eraser Mode Floating Sub-bar */}
-      {activeTool === 'eraser' && !calibPick && !alignPick && (
-        <div className="liquid-glass-capsule absolute left-[82px] top-[72px] z-30 flex items-center gap-1 rounded-full p-1">
-          <button
-            type="button"
-            data-tooltip={t('editor.eraserObjectHint')}
-            data-tooltip-placement="bottom"
-            onClick={() => setEraserMode('object')}
-            className={`h-7 rounded-full px-3 text-xs font-medium ${
-              eraserMode === 'object'
-                ? 'liquid-glass-btn-active'
-                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
-            }`}
-          >
-            {t('editor.eraserObject')}
-          </button>
-          <button
-            type="button"
-            data-tooltip={t('editor.eraserPathHint')}
-            data-tooltip-placement="bottom"
-            onClick={() => setEraserMode('path')}
-            className={`h-7 rounded-full px-3 text-xs font-medium ${
-              eraserMode === 'path'
-                ? 'liquid-glass-btn-active'
-                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
-            }`}
-          >
-            {t('editor.eraserPath')}
-          </button>
-        </div>
-      )}
+        {/* AutoCAD Property Bar (Right): Layer Quick Control + Color Palette + Stroke Width */}
+        {(() => {
+          const displayedLayer = propertyBarState.layerId
+            ? visiblePageLayers.find((l) => l.id === propertyBarState.layerId) ?? null
+            : null;
+          const activeWidthIdx =
+            propertyBarState.strokeWidthPt !== null
+              ? PRESET_WIDTHS.findIndex((w) => w === propertyBarState.strokeWidthPt)
+              : -1;
+
+          return (
+            <div className="liquid-glass-capsule pointer-events-auto flex h-10 items-center gap-2 rounded-full px-2">
+              {propertyBarState.isSelectionMode && (
+                <span className="tabular-nums rounded-full bg-[var(--glass-well-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]">
+                  {t('editor.propertySelectedCount', {
+                    count: propertyBarState.selectedCount,
+                  })}
+                </span>
+              )}
+
+              {/* Layer Add (+) + Eye + Lock + Layer Dropdown */}
+              <div className="flex items-center gap-1">
+                {(() => {
+                  const nextLayerName = getNextSequentialLayerName(customLayers);
+                  const addLabel = t('editor.propertyQuickAddLayer', {
+                    name: nextLayerName,
+                  });
+                  return (
+                    <button
+                      type="button"
+                      data-tooltip={addLabel}
+                      data-tooltip-placement="bottom"
+                      aria-label={addLabel}
+                      onClick={handleQuickAddSequentialLayer}
+                      className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={!displayedLayer}
+                  data-tooltip={
+                    displayedLayer
+                      ? displayedLayer.visible
+                        ? t('layers.hideLayer')
+                        : t('layers.showLayer')
+                      : t('editor.propertyMixed')
+                  }
+                  data-tooltip-placement="bottom"
+                  aria-label={
+                    displayedLayer
+                      ? displayedLayer.visible
+                        ? t('layers.hideLayer')
+                        : t('layers.showLayer')
+                      : t('editor.propertyMixed')
+                  }
+                  onClick={() => {
+                    if (displayedLayer) handleToggleLayerVisible(displayedLayer.id);
+                  }}
+                  className="liquid-glass-btn flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35"
+                >
+                  {displayedLayer?.visible === false ? (
+                    <EyeOff className="h-3.5 w-3.5 text-[var(--on-surface-muted)]" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={!displayedLayer}
+                  aria-pressed={Boolean(displayedLayer?.locked)}
+                  data-tooltip={
+                    displayedLayer
+                      ? displayedLayer.locked
+                        ? t('layers.unlockLayer')
+                        : t('layers.lockLayer')
+                      : t('editor.propertyMixed')
+                  }
+                  data-tooltip-placement="bottom"
+                  aria-label={
+                    displayedLayer
+                      ? displayedLayer.locked
+                        ? t('layers.unlockLayer')
+                        : t('layers.lockLayer')
+                      : t('editor.propertyMixed')
+                  }
+                  onClick={() => {
+                    if (displayedLayer) handleToggleLayerLocked(displayedLayer.id);
+                  }}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-35 ${
+                    displayedLayer?.locked
+                      ? 'liquid-glass-btn-active'
+                      : 'liquid-glass-btn'
+                  }`}
+                >
+                  {displayedLayer?.locked ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5 text-[var(--on-surface-muted)]" />
+                  )}
+                </button>
+                <select
+                  aria-label={t('editor.propertyLayerHint')}
+                  data-tooltip={t('editor.propertyLayerHint')}
+                  data-tooltip-placement="bottom"
+                  value={displayedLayer?.id ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (!nextId) return;
+                    if (propertyBarState.isSelectionMode) {
+                      handleUpdateSelectedProperties(selectedAnnotationIds, {
+                        layerId: nextId,
+                      });
+                    } else {
+                      setActiveLayerId(nextId);
+                    }
+                  }}
+                  className="liquid-glass-input h-7 max-w-[140px] truncate rounded-full px-2.5 text-xs font-medium"
+                >
+                  {displayedLayer === null && (
+                    <option
+                      value=""
+                      disabled
+                      style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                    >
+                      {' '}
+                    </option>
+                  )}
+                  {visiblePageLayers.map((layer) => (
+                    <option
+                      key={layer.id}
+                      value={layer.id}
+                      style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                    >
+                      {layer.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="h-5 w-px bg-[var(--glass-divider)]" />
+
+              {/* Horizontal 6-Color Palette */}
+              <div className="flex items-center gap-1.5 px-0.5">
+                {PRESET_COLORS.map((c) => {
+                  const colorLabel = PRESET_COLOR_KEYS[c] ? t(PRESET_COLOR_KEYS[c]) : c;
+                  const isColorSelected =
+                    propertyBarState.color !== null &&
+                    propertyBarState.color === c.toLowerCase();
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={isColorSelected}
+                      data-tooltip={colorLabel}
+                      data-tooltip-placement="bottom"
+                      aria-label={colorLabel}
+                      onClick={() => {
+                        if (propertyBarState.isSelectionMode) {
+                          handleUpdateSelectedProperties(selectedAnnotationIds, {
+                            color: c,
+                          });
+                        } else {
+                          setStrokeColor(c);
+                        }
+                      }}
+                      className={`h-4 w-4 rounded-full border transition-transform ${
+                        isColorSelected
+                          ? 'scale-115 border-[var(--on-surface)] ring-2 ring-[var(--primary)]/75'
+                          : 'border-[var(--glass-btn-border)] hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="h-5 w-px bg-[var(--glass-divider)]" />
+
+              {/* Horizontal Stroke Width Track */}
+              <div className="liquid-glass-sliding-track relative flex items-center gap-0.5">
+                {activeWidthIdx >= 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="liquid-glass-sliding-pill pointer-events-none absolute left-0 top-0 h-6 w-8 rounded-full"
+                    style={{
+                      transform: `translate3d(${activeWidthIdx * 34}px, 0, 0)`,
+                    }}
+                  />
+                )}
+                {PRESET_WIDTHS.map((w) => {
+                  const isWidthSelected =
+                    propertyBarState.strokeWidthPt !== null &&
+                    propertyBarState.strokeWidthPt === w;
+                  return (
+                    <button
+                      key={w}
+                      type="button"
+                      aria-pressed={isWidthSelected}
+                      data-tooltip={t('editor.strokeWidthHint', { width: w })}
+                      data-tooltip-placement="bottom"
+                      onClick={() => {
+                        if (propertyBarState.isSelectionMode) {
+                          handleUpdateSelectedProperties(selectedAnnotationIds, {
+                            strokeWidthPt: w,
+                          });
+                        } else {
+                          setStrokeWidthPt(w);
+                        }
+                      }}
+                      className={`tabular-nums relative z-10 flex h-6 w-8 items-center justify-center rounded-full text-[10px] font-medium transition-colors duration-200 ${
+                        isWidthSelected
+                          ? 'liquid-glass-btn-active font-semibold'
+                          : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)] hover:text-[var(--on-surface)]'
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+      </div>
 
       {/* Calibration Picking Instruction Banner */}
       {calibPick && (
-        <div className="liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--primary)]/50 px-4 py-2 text-xs text-[var(--on-surface)]">
+        <div className="liquid-glass-capsule absolute left-1/2 top-[116px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--primary)]/50 px-4 py-2 text-xs text-[var(--on-surface)]">
           <Crosshair className="h-4 w-4 text-[var(--accent-text)]" />
           <span>
             {t('editor.pickingCalibBanner', {
@@ -1847,7 +2673,7 @@ export function EditorWorkspace({
 
       {/* Alignment Picking Instruction Banner */}
       {alignPick && (
-        <div className="liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--warning)]/55 px-4 py-2 text-xs text-[var(--on-surface)]">
+        <div className="liquid-glass-capsule absolute left-1/2 top-[116px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border-[var(--warning)]/55 px-4 py-2 text-xs text-[var(--on-surface)]">
           <Crosshair className="h-4 w-4 text-[var(--warning)]" />
           <span>
             {t('editor.pickingAlignBanner', {
@@ -1871,7 +2697,7 @@ export function EditorWorkspace({
       {/* Status / Error Toast */}
       {statusToast && (
         <div
-          className={`liquid-glass-capsule absolute left-1/2 top-[72px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full px-4 py-2 text-xs ${
+          className={`liquid-glass-capsule absolute left-1/2 top-[116px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full px-4 py-2 text-xs ${
             statusToast.kind === 'error'
               ? 'border-[var(--error)]/60 text-[var(--error-text)]'
               : 'border-[var(--primary)]/50 text-[var(--on-surface)]'
@@ -1900,6 +2726,49 @@ export function EditorWorkspace({
         </div>
       )}
 
+      {/* AutoCAD Right-Edge Vertical Auto-Hide Inspector Tabs */}
+      <div className="liquid-glass-capsule absolute right-2 top-[116px] z-30 flex flex-col gap-1 rounded-2xl p-1">
+        {(
+          [
+            { id: 'layers', icon: Layers, label: t('editor.panelLayers') },
+            { id: 'measure', icon: Ruler, label: t('editor.panelMeasure') },
+            { id: 'time', icon: Clock, label: t('editor.panelTime') },
+            { id: 'versions', icon: GitBranch, label: t('editor.panelVersions') },
+          ] as const
+        ).map((tab) => {
+          const TabIcon = tab.icon;
+          const isOpenTab = drawerOpen && drawerTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={isOpenTab}
+              data-tooltip={tab.label}
+              data-tooltip-placement="left"
+              aria-label={tab.label}
+              onClick={() => {
+                if (drawerOpen && drawerTab === tab.id) {
+                  setDrawerOpen(false);
+                } else {
+                  setDrawerTab(tab.id);
+                  setDrawerOpen(true);
+                }
+              }}
+              className={`flex w-7 flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors ${
+                isOpenTab
+                  ? 'liquid-glass-btn-active font-semibold'
+                  : 'text-[var(--on-surface-muted)] hover:bg-[var(--glass-btn-hover)] hover:text-[var(--on-surface)]'
+              }`}
+            >
+              <TabIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="writing-vertical-rl leading-none tracking-wider">
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Right Floating Liquid Glass Inspector Sheet */}
       {drawerOpen && (
         <SideDrawer
@@ -1921,6 +2790,7 @@ export function EditorWorkspace({
           onChangeLayerOpacity={handleChangeLayerOpacity}
           onMoveLayer={handleMoveLayer}
           onDeleteLayer={handleDeleteLayer}
+          onJumpToAnnotation={handleJumpToAnnotation}
           onOpenCopyLayerModal={() => setCopyLayerOpen(true)}
           pageAnnotations={annotations}
           allProjectAnnotations={allProjectAnnotations}
