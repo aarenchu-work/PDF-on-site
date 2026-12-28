@@ -18,6 +18,7 @@ import {
   Minus,
   PenTool,
   Plus,
+  Pointer,
   Highlighter,
   Eraser,
   SquareDashed,
@@ -2105,7 +2106,7 @@ export function EditorWorkspace({
                 : 'liquid-glass-btn font-medium'
             }`}
           >
-            <Hand className="h-3.5 w-3.5" />
+            <Pointer className="h-3.5 w-3.5" />
             <span className="hidden 2xl:inline">
               {fingerDrawMode ? t('editor.fingerMode') : t('editor.pencilOnlyMode')}
             </span>
