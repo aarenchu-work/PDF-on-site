@@ -1255,36 +1255,21 @@ export function PdfCanvasViewport({
 
       if (activeTool === 'measure') {
         if (measureMode === 'permanent' && !checkEditableLayer()) return;
-        const isFingerPick = fingerDrawMode || touchesRef.current.has(pointerId);
-        // Finger picking and 2nd-point tap-tap picking both preview with the loupe on press and confirm on release.
-        if (isFingerPick || pendingMeasureStart) {
-          const rawPdfPt = pdfPt;
-          rawHoverPdfRef.current = rawPdfPt;
-          let snappedPdf = rawPdfPt;
-          let hoverScreen = screenPt;
-          if (pendingMeasureStart && orthoSnapDeg > 0) {
-            snappedPdf = snapOrthoStep(pendingMeasureStart, rawPdfPt, orthoSnapDeg);
-            hoverScreen = {
-              x: snappedPdf.x * vp.zoom + vp.offset_x,
-              y: snappedPdf.y * vp.zoom + vp.offset_y,
-            };
-          }
-          activePickPressRef.current = { pointerId, mode: 'measure' };
-          setHoverInfo({ pdf: snappedPdf, screen: hoverScreen });
-          setLoupeActive(true);
-          return;
+        // Both 1st and 2nd measurement points preview with the loupe on press and confirm on release.
+        const rawPdfPt = pdfPt;
+        rawHoverPdfRef.current = rawPdfPt;
+        let snappedPdf = rawPdfPt;
+        let hoverScreen = screenPt;
+        if (pendingMeasureStart && orthoSnapDeg > 0) {
+          snappedPdf = snapOrthoStep(pendingMeasureStart, rawPdfPt, orthoSnapDeg);
+          hoverScreen = {
+            x: snappedPdf.x * vp.zoom + vp.offset_x,
+            y: snappedPdf.y * vp.zoom + vp.offset_y,
+          };
         }
-        activeDrawPointerIdRef.current = pointerId;
-        dragStartScreenRef.current = screenPt;
-        rawDraftEndPdfRef.current = pdfPt;
+        activePickPressRef.current = { pointerId, mode: 'measure' };
+        setHoverInfo({ pdf: snappedPdf, screen: hoverScreen });
         setLoupeActive(true);
-        const initial: DraftShape = {
-          kind: 'measurement',
-          points: [pdfPt, pdfPt],
-          isStraightRulerLine: false,
-        };
-        draftShapeRef.current = initial;
-        setDraftShape(initial);
         return;
       }
 
@@ -1447,18 +1432,17 @@ export function PdfCanvasViewport({
       if (current.snappedByHold) return;
 
       if (
-        current.kind === 'measurement' ||
         current.kind === 'arrow' ||
         current.kind === 'rect' ||
         current.kind === 'ellipse' ||
         current.kind === 'cloud'
       ) {
         const anchor = current.points[0];
-        if (current.kind === 'measurement' || current.kind === 'arrow') {
+        if (current.kind === 'arrow') {
           rawDraftEndPdfRef.current = pdfPt;
         }
         const nextEnd =
-          orthoSnapDeg > 0 && (current.kind === 'measurement' || current.kind === 'arrow')
+          orthoSnapDeg > 0 && current.kind === 'arrow'
             ? snapOrthoStep(anchor, pdfPt, orthoSnapDeg)
             : pdfPt;
         const next: DraftShape = { ...current, points: [anchor, nextEnd] };
@@ -1545,12 +1529,12 @@ export function PdfCanvasViewport({
   const orthoSnapRef = useRef(orthoSnapDeg);
   orthoSnapRef.current = orthoSnapDeg;
 
-  // Re-snap active measurement/arrow draft or pending 2nd-tap preview immediately when orthoSnapDeg changes
+  // Re-snap active arrow draft or pending 2nd-tap preview immediately when orthoSnapDeg changes
   useEffect(() => {
     const current = draftShapeRef.current;
     if (
       current &&
-      (current.kind === 'measurement' || current.kind === 'arrow') &&
+      current.kind === 'arrow' &&
       current.points.length >= 2 &&
       rawDraftEndPdfRef.current
     ) {
@@ -1772,22 +1756,6 @@ export function PdfCanvasViewport({
       if (!current) return;
       draftShapeRef.current = null;
       setDraftShape(null);
-
-      if (current.kind === 'measurement') {
-        const dragScreenDist = startScreen
-          ? Math.hypot(endScreenPt.x - startScreen.x, endScreenPt.y - startScreen.y)
-          : 999;
-        if (dragScreenDist < 6) {
-          // Tap-tap measurement: keep first endpoint and wait for 2nd tap
-          setPendingMeasureStart(current.points[0]);
-          return;
-        }
-        const [a, b] = current.points;
-        if (Math.hypot(b.x - a.x, b.y - a.y) >= 1) {
-          onCreateAnnotation({ kind: 'measurement', points: [a, b] });
-        }
-        return;
-      }
 
       if (current.snappedByHold) {
         if (current.points.length >= 2) {
