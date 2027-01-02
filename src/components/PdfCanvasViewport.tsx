@@ -1256,7 +1256,8 @@ export function PdfCanvasViewport({
       if (activeTool === 'measure') {
         if (measureMode === 'permanent' && !checkEditableLayer()) return;
         const isFingerPick = fingerDrawMode || touchesRef.current.has(pointerId);
-        if (isFingerPick) {
+        // Finger picking and 2nd-point tap-tap picking both preview with the loupe on press and confirm on release.
+        if (isFingerPick || pendingMeasureStart) {
           const rawPdfPt = pdfPt;
           rawHoverPdfRef.current = rawPdfPt;
           let snappedPdf = rawPdfPt;
@@ -1271,20 +1272,6 @@ export function PdfCanvasViewport({
           activePickPressRef.current = { pointerId, mode: 'measure' };
           setHoverInfo({ pdf: snappedPdf, screen: hoverScreen });
           setLoupeActive(true);
-          return;
-        }
-        if (pendingMeasureStart) {
-          const endPt =
-            orthoSnapDeg > 0
-              ? snapOrthoStep(pendingMeasureStart, pdfPt, orthoSnapDeg)
-              : pdfPt;
-          if (Math.hypot(endPt.x - pendingMeasureStart.x, endPt.y - pendingMeasureStart.y) >= 1) {
-            onCreateAnnotation({
-              kind: 'measurement',
-              points: [pendingMeasureStart, endPt],
-            });
-          }
-          setPendingMeasureStart(null);
           return;
         }
         activeDrawPointerIdRef.current = pointerId;
