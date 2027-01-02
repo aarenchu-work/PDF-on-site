@@ -616,10 +616,20 @@ export function EditorWorkspace({
       resolvePropertyBarState({
         selectedAnnotations,
         activeLayerId,
-        strokeColor,
+        strokeColor:
+          activeTool === 'count' && activeCountGroup
+            ? activeCountGroup.color
+            : strokeColor,
         strokeWidthPt,
       }),
-    [activeLayerId, selectedAnnotations, strokeColor, strokeWidthPt]
+    [
+      activeCountGroup,
+      activeLayerId,
+      activeTool,
+      selectedAnnotations,
+      strokeColor,
+      strokeWidthPt,
+    ]
   );
 
   const hasHiddenOcg = useMemo(
@@ -1095,6 +1105,36 @@ export function EditorWorkspace({
     },
     [activeCountGroupId]
   );
+
+  const handleUpdateCountGroupMeta = useCallback(
+    (
+      groupId: string,
+      patch: Partial<Pick<CountGroupRecord, 'markerShape' | 'color'>>
+    ) => {
+      setCountGroups((prev) =>
+        prev.map((g) => {
+          if (g.id !== groupId) return g;
+          const updated = { ...g, ...patch };
+          void saveCountGroup(updated);
+          return updated;
+        })
+      );
+    },
+    []
+  );
+
+  const handleQuickCreateCountGroup = useCallback(() => {
+    const nextIdx = countGroups.length + 1;
+    const prefix = currentLang === 'en' ? 'Item #' : '點數分類 ';
+    const existingNames = new Set(countGroups.map((g) => g.name));
+    let n = nextIdx;
+    while (existingNames.has(`${prefix}${n}`)) {
+      n += 1;
+    }
+    const nextColor = PRESET_COLORS[(nextIdx - 1) % PRESET_COLORS.length];
+    const shape = activeCountGroup?.markerShape ?? 'circle';
+    handleCreateCountGroup(`${prefix}${n}`, nextColor, shape);
+  }, [activeCountGroup?.markerShape, countGroups, currentLang, handleCreateCountGroup]);
 
   // Annotations Mutation + Undo/Redo
   const handleCreateAnnotation = useCallback(
@@ -2190,6 +2230,112 @@ export function EditorWorkspace({
       {/* Top Row 2: Tool Sub-bar (Left) + AutoCAD Property Bar (Right) */}
       <div className="pointer-events-none absolute inset-x-0 top-[68px] z-20 flex flex-wrap items-center justify-between gap-2 pl-[64px] pr-3.5">
         <div className="pointer-events-auto flex items-center">
+          {/* Count Mode Floating Sub-bar */}
+          {activeTool === 'count' && !calibPick && !alignPick && activeCountGroup && (
+            <div className="liquid-glass-capsule flex items-center gap-1.5 rounded-full p-1">
+              <button
+                type="button"
+                aria-label={t('editor.countAddGroup')}
+                data-tooltip={t('editor.countAddGroup')}
+                data-tooltip-placement="bottom"
+                onClick={handleQuickCreateCountGroup}
+                className="liquid-glass-btn inline-flex h-7 w-7 items-center justify-center rounded-full"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+              </button>
+
+              <span
+                className="h-3 w-3 shrink-0 rounded-full border border-[var(--glass-btn-border)]"
+                style={{ backgroundColor: activeCountGroup.color }}
+              />
+
+              <select
+                aria-label={t('editor.countGroupSelect')}
+                data-tooltip={t('editor.countGroupSelect')}
+                data-tooltip-placement="bottom"
+                value={activeCountGroup.id}
+                onChange={(e) => setActiveCountGroupId(e.target.value)}
+                className="liquid-glass-input h-7 max-w-[140px] truncate rounded-full px-2.5 text-xs font-medium"
+              >
+                {countGroups.map((grp) => (
+                  <option
+                    key={grp.id}
+                    value={grp.id}
+                    style={{ backgroundColor: 'var(--glass-option-bg)' }}
+                  >
+                    {grp.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="mx-0.5 h-5 w-px bg-[var(--glass-divider)]" />
+
+              <div className="liquid-glass-sliding-track relative flex items-center gap-1">
+                {(() => {
+                  const shapeOptions: ReadonlyArray<{
+                    id: CountMarkerShape;
+                    icon: ComponentType<{ className?: string }>;
+                    label: string;
+                  }> = [
+                    { id: 'circle', icon: Circle, label: t('editor.countShapeCircle') },
+                    { id: 'square', icon: Square, label: t('editor.countShapeSquare') },
+                    {
+                      id: 'triangle',
+                      icon: Triangle,
+                      label: t('editor.countShapeTriangle'),
+                    },
+                    { id: 'cross', icon: Plus, label: t('editor.countShapeCross') },
+                  ];
+                  const activeShapeIdx = Math.max(
+                    0,
+                    shapeOptions.findIndex((s) => s.id === activeCountGroup.markerShape)
+                  );
+                  return (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="liquid-glass-sliding-pill pointer-events-none absolute left-0 top-0 h-7 w-7 rounded-full"
+                        style={{
+                          transform: `translate3d(${activeShapeIdx * 32}px, 0, 0)`,
+                        }}
+                      />
+                      {shapeOptions.map((shape) => {
+                        const isSelected = activeCountGroup.markerShape === shape.id;
+                        const ShapeIcon = shape.icon;
+                        return (
+                          <button
+                            key={shape.id}
+                            type="button"
+                            aria-pressed={isSelected}
+                            aria-label={shape.label}
+                            data-tooltip={shape.label}
+                            data-tooltip-placement="bottom"
+                            onClick={() =>
+                              handleUpdateCountGroupMeta(activeCountGroup.id, {
+                                markerShape: shape.id,
+                              })
+                            }
+                            className={`relative z-10 inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-200 ${
+                              isSelected
+                                ? 'liquid-glass-btn-active'
+                                : 'text-[var(--on-surface)] hover:bg-[var(--glass-btn-hover)]'
+                            }`}
+                          >
+                            <ShapeIcon className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+              </div>
+
+              <span className="tabular-nums rounded-full bg-[var(--glass-well-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]">
+                {t('editor.countNextBadge', { num: activeCountGroup.nextNumber })}
+              </span>
+            </div>
+          )}
+
           {/* Check Mark Mode Floating Sub-bar */}
           {activeTool === 'checkmark' && !calibPick && !alignPick && (
             <div className="liquid-glass-capsule flex items-center gap-1 rounded-full p-1">
@@ -2586,6 +2732,11 @@ export function EditorWorkspace({
                           });
                         } else {
                           setStrokeColor(c);
+                          if (activeTool === 'count' && activeCountGroup) {
+                            handleUpdateCountGroupMeta(activeCountGroup.id, {
+                              color: c,
+                            });
+                          }
                         }
                       }}
                       className={`h-4 w-4 rounded-full border transition-transform ${
